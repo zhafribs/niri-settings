@@ -660,7 +660,7 @@ namespace {
     auto items = std::make_shared<std::vector<std::string>>(stringArrayValue(context));
     auto editor = std::make_unique<ListEditor>();
     editor->setScale(context.scale);
-    editor->setMaxItems(256);
+    editor->setMaxItems(0);
     editor->setAddLabel("Add");
     editor->setDragTooltip("Reorder");
     editor->setItems(*items);

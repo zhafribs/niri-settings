@@ -76,6 +76,8 @@ def ui_value(setting: Setting, value: Any) -> Any:
         return None if value is None else float(value)
     if setting.kind in ("preset_list", "string_list", "repeated_child", "float_list"):
         return list(value or [])
+    if setting.kind == "optional_enum":
+        return None if value in (None, "") else str(value)
     if value is None:
         return None
     return str(value)
@@ -339,6 +341,45 @@ def active_keybinds(config_path: Path) -> list[tuple[str, str]]:
     return binds
 
 
+ACTIVE_RAW_SECTIONS = {
+    "spawn-at-startup": ("Autostart", "Active startup commands"),
+    "spawn-sh-at-startup": ("Autostart", "Active shell startup commands"),
+    "window-rule": ("KDL", "Active window rules"),
+    "layer-rule": ("KDL", "Active layer rules"),
+    "workspace": ("KDL", "Active workspaces"),
+}
+
+
+def active_raw_entries(config_path: Path) -> list[tuple[str, str, str, str]]:
+    if not config_path.exists():
+        return []
+    try:
+        nodes = kdl.load_with_includes(config_path)
+    except Exception:
+        return []
+    entries: list[tuple[str, str, str, str]] = []
+    for node in nodes:
+        section = ACTIVE_RAW_SECTIONS.get(node.name)
+        if section is None:
+            continue
+        page, section_title = section
+        body = kdl.serialize_node(node)
+        if node.name in ("window-rule", "layer-rule"):
+            match = next((child for child in node.children if child.name == "match"), None)
+            if match is not None:
+                label = kdl.serialize_node(match, inline=True)
+            else:
+                label = node.name + " · " + ", ".join(child.name for child in node.children)
+        elif node.name == "workspace":
+            name = str(node.args[0]) if node.args else ""
+            label = f'workspace "{name}"' if name else "workspace"
+        else:
+            label = body.splitlines()[0]
+            body = ""
+        entries.append((page, section_title, label, body))
+    return entries
+
+
 def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> dict[str, Any]:
     state = config.ConfigState(config_path, managed_path, outputs_path)
     state.load()
@@ -356,6 +397,24 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
     values: dict[str, Any] = {}
     for setting in SETTINGS:
         values[setting.key] = ui_value(setting, state.effective.get(setting.key, setting.default))
+
+    for index, (page_id, section, label, body) in enumerate(active_raw_entries(config_path)):
+        key = f"active.raw.{index}"
+        options.append(
+            {
+                "path": key,
+                "type": "string",
+                "has_default": True,
+                "default": "",
+                "page": page_id,
+                "section": section,
+                "label": label,
+                "description": body,
+                "niri_kind": "readonly",
+                "form": "readonly",
+            }
+        )
+        values[key] = ""
 
     for page_id, section, key, label, raw_key in RAW_OPTIONS:
         lines = [line for line in (state.raw_managed.get(raw_key) or "").splitlines()]

@@ -89,6 +89,7 @@ def resolve_settings(
     nodes: list[kdl.Node],
     settings: list[Setting] | None = None,
     base_values: dict[str, Any] | None = None,
+    defaults_override: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], set[str]]:
     """Read values from a KDL node forest.
 
@@ -99,6 +100,10 @@ def resolve_settings(
     values = copy.deepcopy(base_values) if base_values is not None else {
         setting.key: copy.deepcopy(setting.default) for setting in catalog
     }
+    if defaults_override:
+        for key, value in defaults_override.items():
+            if key not in values or base_values is None:
+                values[key] = copy.deepcopy(value)
     found: set[str] = set()
 
     # Flatten traversal; children paths are needed per setting.
@@ -139,7 +144,8 @@ def resolve_settings(
                 found.add(setting.key)
             continue
         if form == "environment":
-            env: dict[str, str] = {}
+            existing_env = values.get(setting.key)
+            env: dict[str, str] = dict(existing_env) if isinstance(existing_env, dict) else {}
             seen = False
             for event_path, node in events:
                 if event_path == path:
@@ -203,16 +209,14 @@ def resolve_settings(
                 values[setting.key] = value
                 found.add(setting.key)
             elif form == "toggle":
-                has_state = False
-                state = values.get(setting.key, setting.default)
-                for child in node.children:
-                    if child.name == "off":
-                        state = False
-                        has_state = True
-                    elif child.name == "on":
-                        state = True
-                        has_state = True
-                if has_state:
+                has_on = any(child.name == "on" for child in node.children)
+                has_off = any(child.name == "off" for child in node.children)
+                if has_on or has_off:
+                    # Niri's boolean toggles merge on/off flags; shadow and MRU let off win.
+                    if setting.key in ("layout.shadow.enabled", "recent-windows.enabled"):
+                        state = not has_off if has_off else bool(has_on)
+                    else:
+                        state = True if has_on else False
                     values[setting.key] = state
                     found.add(setting.key)
             elif form in ("property", "optional_property"):
@@ -290,10 +294,27 @@ class ConfigState:
         self.managed = {key: managed_vals[key] for key in managed_found}
 
         if include_ok:
+            root_border_on = False
+            try:
+                for root_node in kdl.parse(main_text):
+                    if root_node.name != "layout":
+                        continue
+                    for child in root_node.children:
+                        if child.name != "border":
+                            continue
+                        has_on = any(grand.name == "on" for grand in child.children)
+                        has_off = any(grand.name == "off" for grand in child.children)
+                        if not has_on and not has_off:
+                            root_border_on = True
+            except Exception:
+                pass
             effective_base_nodes = main_nodes
             if not self.managed_included and managed_nodes:
                 effective_base_nodes = main_nodes + managed_nodes
-            self.effective, _ = resolve_settings(effective_base_nodes)
+            self.effective, _ = resolve_settings(
+                effective_base_nodes,
+                defaults_override={"layout.border.enabled": True} if root_border_on else None,
+            )
         else:
             self.effective = {s.key: copy.deepcopy(s.default) for s in SETTINGS}
             for key, value in self.managed.items():

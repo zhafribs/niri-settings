@@ -170,14 +170,15 @@ for device in ("touchpad", "mouse", "trackpoint", "trackball"):
     flag("Input", section, f"input.{device}.scroll-button-lock", "Scroll button lock", False)
     flag("Input", section, f"input.{device}.left-handed", "Left handed", False)
     flag("Input", section, f"input.{device}.middle-emulation", "Middle emulation", False)
-    add("Input", section, f"input.{device}.scroll-factor.base", "Scroll factor", "optional_float", None,
-        form="arg", node_path=("input", device, "scroll-factor"), min=0, max=100)
-    add("Input", section, f"input.{device}.scroll-factor.horizontal", "Scroll factor horizontal",
-        "optional_float", None, form="property", node_path=("input", device, "scroll-factor"),
-        prop="horizontal", min=-100, max=100)
-    add("Input", section, f"input.{device}.scroll-factor.vertical", "Scroll factor vertical",
-        "optional_float", None, form="property", node_path=("input", device, "scroll-factor"),
-        prop="vertical", min=-100, max=100)
+    if device in ("touchpad", "mouse"):
+        add("Input", section, f"input.{device}.scroll-factor.base", "Scroll factor", "optional_float", None,
+            form="arg", node_path=("input", device, "scroll-factor"), min=0, max=100)
+        add("Input", section, f"input.{device}.scroll-factor.horizontal", "Scroll factor horizontal",
+            "optional_float", None, form="property", node_path=("input", device, "scroll-factor"),
+            prop="horizontal", min=-100, max=100)
+        add("Input", section, f"input.{device}.scroll-factor.vertical", "Scroll factor vertical",
+            "optional_float", None, form="property", node_path=("input", device, "scroll-factor"),
+            prop="vertical", min=-100, max=100)
 
 flag("Input", "Tablet", "input.tablet.off", "Disable tablet", False)
 add("Input", "Tablet", "input.tablet.calibration-matrix", "Calibration matrix", "float_list", [],
@@ -223,10 +224,10 @@ add("Layout", "Layout", "layout.preset-window-heights", "Preset window heights",
 add("Layout", "Layout", "layout.default-column-width", "Default column width", "preset",
     "proportion 0.5", form="preset", placeholder="proportion 0.5 or fixed 1920 (empty = window decides)")
 arg("Layout", "Layout", "layout.background-color", "Background color", "color", "#404040")
-prop("Layout", "Struts", "layout.struts.left", "Left strut", "float", 0.0, min=-65535, max=65535, unit="px")
-prop("Layout", "Struts", "layout.struts.right", "Right strut", "float", 0.0, min=-65535, max=65535, unit="px")
-prop("Layout", "Struts", "layout.struts.top", "Top strut", "float", 0.0, min=-65535, max=65535, unit="px")
-prop("Layout", "Struts", "layout.struts.bottom", "Bottom strut", "float", 0.0, min=-65535, max=65535, unit="px")
+arg("Layout", "Struts", "layout.struts.left", "Left strut", "float", 0.0, min=-65535, max=65535, unit="px")
+arg("Layout", "Struts", "layout.struts.right", "Right strut", "float", 0.0, min=-65535, max=65535, unit="px")
+arg("Layout", "Struts", "layout.struts.top", "Top strut", "float", 0.0, min=-65535, max=65535, unit="px")
+arg("Layout", "Struts", "layout.struts.bottom", "Bottom strut", "float", 0.0, min=-65535, max=65535, unit="px")
 
 toggle("Layout", "Focus ring", "layout.focus-ring.enabled", "Enable focus ring", True)
 arg("Layout", "Focus ring", "layout.focus-ring.width", "Width", "float", 4.0, min=0, max=65535, unit="px")
@@ -302,11 +303,11 @@ prop("Layout", "Overview", "overview.workspace-shadow.offset.x", "Shadow offset 
      "float", 0.0, min=-65535, max=65535, unit="px")
 prop("Layout", "Overview", "overview.workspace-shadow.offset.y", "Shadow offset Y",
      "float", 10.0, min=-65535, max=65535, unit="px")
-prop("Layout", "Overview", "overview.workspace-shadow.softness", "Shadow softness", "float", 40.0,
-     min=0, max=1024, unit="px")
-prop("Layout", "Overview", "overview.workspace-shadow.spread", "Shadow spread", "float", 10.0,
-     min=-1024, max=1024, unit="px")
-arg("Layout", "Overview", "overview.workspace-shadow.color", "Shadow color", "color", "#00000080")
+arg("Layout", "Overview", "overview.workspace-shadow.softness", "Shadow softness", "float", 40.0,
+    min=0, max=1024, unit="px")
+arg("Layout", "Overview", "overview.workspace-shadow.spread", "Shadow spread", "float", 10.0,
+    min=-1024, max=1024, unit="px")
+arg("Layout", "Overview", "overview.workspace-shadow.color", "Shadow color", "color", "#00000050")
 
 # ---------------------------------------------------------------------------
 # Gestures & recent windows

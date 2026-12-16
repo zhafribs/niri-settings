@@ -986,7 +986,7 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
                   .text = option.description,
                   .fontSize = Style::fontSizeCaption * scale,
                   .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                  .maxLines = 5,
+                  .maxLines = option.form == "readonly" ? 0 : 5,
               }
           )
       );

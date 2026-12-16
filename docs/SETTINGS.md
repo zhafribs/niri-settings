@@ -111,9 +111,6 @@ All settings tracked by `niri_settings/schema.py` (Niri 26.04).
 - **Scroll button lock** — `input.trackpoint.scroll-button-lock` (bool; default: `False`)
 - **Left handed** — `input.trackpoint.left-handed` (bool; default: `False`)
 - **Middle emulation** — `input.trackpoint.middle-emulation` (bool; default: `False`)
-- **Scroll factor** — `input.trackpoint.scroll-factor.base` (optional_float; default: `None`)
-- **Scroll factor horizontal** — `input.trackpoint.scroll-factor.horizontal` (optional_float; default: `None`)
-- **Scroll factor vertical** — `input.trackpoint.scroll-factor.vertical` (optional_float; default: `None`)
 
 ### Trackball
 
@@ -126,9 +123,6 @@ All settings tracked by `niri_settings/schema.py` (Niri 26.04).
 - **Scroll button lock** — `input.trackball.scroll-button-lock` (bool; default: `False`)
 - **Left handed** — `input.trackball.left-handed` (bool; default: `False`)
 - **Middle emulation** — `input.trackball.middle-emulation` (bool; default: `False`)
-- **Scroll factor** — `input.trackball.scroll-factor.base` (optional_float; default: `None`)
-- **Scroll factor horizontal** — `input.trackball.scroll-factor.horizontal` (optional_float; default: `None`)
-- **Scroll factor vertical** — `input.trackball.scroll-factor.vertical` (optional_float; default: `None`)
 
 ### Tablet
 
@@ -249,7 +243,7 @@ All settings tracked by `niri_settings/schema.py` (Niri 26.04).
 - **Shadow offset Y** — `overview.workspace-shadow.offset.y` (float; default: `10.0`)
 - **Shadow softness** — `overview.workspace-shadow.softness` (float; default: `40.0`)
 - **Shadow spread** — `overview.workspace-shadow.spread` (float; default: `10.0`)
-- **Shadow color** — `overview.workspace-shadow.color` (color; default: `#00000080`)
+- **Shadow color** — `overview.workspace-shadow.color` (color; default: `#00000050`)
 
 ## Gestures
 
