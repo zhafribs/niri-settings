@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Niri Settings
+Comment=Configure the Niri compositor and desktop settings.
+Exec=niri-settings
+Icon=niri-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupNotify=false

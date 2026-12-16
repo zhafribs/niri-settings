@@ -1,0 +1,100 @@
+# Niri Settings
+
+A standalone GTK4 settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor.
+
+The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options are generated from a schema catalog (`niri_settings/schema.py`). Outputs, autostart and KDL-only sections (window rules, layer rules, named workspaces, keybinds) have dedicated pages.
+
+## Managed configuration contract
+
+The app writes a sparse KDL fragment:
+
+```
+$XDG_CONFIG_HOME/niri/niri-settings.kdl
+```
+
+Include it **last** from your main config so its values override earlier includes:
+
+```kdl
+include "niri-settings.kdl" optional=true
+```
+
+For example, in `~/.config/niri/config.kdl` after `binds`, `window-rule`, `include "outputs.kdl"`, etc.
+
+Apply flow:
+
+1. Edits are staged in memory.
+2. **Apply** generates the managed KDL file and validates a temporary candidate with `niri validate -c`.
+3. The current managed file (and outputs file when changed) is backed up under
+   `$XDG_STATE_HOME/niri-settings/backups/`.
+4. The candidate is written atomically.
+5. `niri msg action load-config-file` reloads the compositor.
+
+Niri merges included config files field by field. Booleans written as bare flags in Niri's own syntax (`numlock`, `prefer-no-csd`, `tap`, ...) can only be enabled by an include; there is no explicit `false` syntax. Unchecking one removes it from `niri-settings.kdl`; it becomes disabled only if no earlier config file enables it.
+
+## Pages
+
+| Page | Contents |
+| --- | --- |
+| General | CSD preference, screenshot path, hotkey overlay, config notification, clipboard, cursor, Xwayland satellite, switch events |
+| Input | Keyboard/XKB, repeat, touchpad, mouse, trackpoint, trackball, tablet, touch, focus/warp, Mod keys |
+| Layout | Gaps, columns, preset widths/heights, struts, focus ring, border, shadow, tab indicator, insert hint, blur, overview |
+| Gestures | Drag-and-drop edge scroll/workspace switch, hot corners, recent-windows (MRU) |
+| Animations | Global on/off and slowdown, per-animation KDL bodies |
+| System | Environment variables and all debug options |
+| Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` |
+| Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
+| Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks and `binds` body |
+
+The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
+
+```sh
+niri-settings --list-settings
+niri-settings --list-settings --json
+```
+
+## Build and run
+
+With Nix:
+
+```sh
+nix build .#niri-settings
+./result/bin/niri-settings
+# or install into the user profile
+./build-nix.sh
+```
+
+Development shell:
+
+```sh
+nix develop
+PYTHONPATH="$PWD" python3 -m niri_settings
+PYTHONPATH="$PWD" python3 -m niri_settings --self-test
+PYTHONPATH="$PWD" python3 -m niri_settings --list-settings
+```
+
+CLI options:
+
+```
+--config <path>    Niri config.kdl path (default ~/.config/niri/config.kdl)
+--managed <path>   Managed fragment path (default ~/.config/niri/niri-settings.kdl)
+--outputs <path>   Live output include path (default ~/.config/niri/outputs.kdl)
+--list-settings    Print every supported setting
+--json             JSON output for --list-settings
+--self-test        Run built-in parser/writer checks
+```
+
+## Displays
+
+The Displays page queries `niri msg --json outputs` and edits output blocks directly in `$XDG_CONFIG_HOME/niri/outputs.kdl`. That file must be included from `config.kdl` (optional include):
+
+```kdl
+include "outputs.kdl" optional=true
+```
+
+The app writes output blocks and reloads Niri's configuration; live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
+
+## Notes
+
+- The catalog is pinned to Niri 26.04's configuration schema.
+- Window rules, layer rules, named workspaces, keybinds and autostart are edited as KDL blocks and checked by `niri validate` before saving.
+- No network access and no data collection.

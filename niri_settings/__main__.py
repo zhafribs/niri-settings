@@ -1,0 +1,156 @@
+from __future__ import annotations
+
+import argparse
+import json
+import tempfile
+from pathlib import Path
+
+from . import __version__, config
+from .schema import SETTINGS
+
+
+def list_settings(as_json: bool = False) -> None:
+    if as_json:
+        document = [
+            {
+                "page": setting.page,
+                "section": setting.section,
+                "key": setting.key,
+                "label": setting.label,
+                "kind": setting.kind,
+                "form": setting.form,
+                "default": setting.default,
+                "choices": setting.choices,
+                "description": setting.description,
+                "kdl_path": list(setting.path),
+            }
+            for setting in SETTINGS
+        ]
+        print(json.dumps(document, indent=2))
+        return
+    current_page = None
+    current_section = None
+    for setting in SETTINGS:
+        if setting.page != current_page:
+            print(f"\n# {setting.page}")
+            current_page = setting.page
+            current_section = None
+        if setting.section != current_section:
+            print(f"\n## {setting.section}")
+            current_section = setting.section
+        extra = ""
+        if setting.choices:
+            extra = f" [{', '.join(setting.choices)}]"
+        default = setting.default
+        if isinstance(default, (dict, list)):
+            default = json.dumps(default)
+        print(f"- `{setting.key}` — {setting.label} ({setting.kind}{extra}, default: {default})")
+
+
+def self_test() -> None:
+    from . import kdl
+
+    sample = '''
+// comment
+input {
+    keyboard {
+        xkb {
+            layout "us"
+        }
+        numlock
+    }
+    touchpad {
+        tap
+        natural-scroll
+        accel-speed 0.2
+    }
+}
+layout {
+    gaps 8
+    focus-ring {
+        off
+    }
+    shadow {
+        on
+        offset x=0 y=5
+    }
+    preset-column-widths {
+        proportion 0.5
+        fixed 1000
+    }
+}
+binds {
+    Mod+T { spawn "kitty"; }
+}
+'''
+    nodes = kdl.parse(sample)
+    assert nodes[0].name == "input"
+    values, found = config.resolve_settings(nodes)
+    assert values["input.keyboard.xkb.layout"] == "us"
+    assert values["input.keyboard.numlock"] is True
+    assert abs(values["input.touchpad.accel-speed"] - 0.2) < 1e-6
+    assert values["layout.gaps"] == 8
+    assert values["layout.focus-ring.enabled"] is False
+    assert values["layout.shadow.enabled"] is True
+    assert values["layout.preset-column-widths"] == ["proportion 0.5", "fixed 1000"]
+    assert values["layout.shadow.offset.y"] == 5
+    managed = {
+        "layout.gaps": 12,
+        "layout.shadow.enabled": True,
+        "layout.shadow.offset.x": 2,
+        "input.keyboard.numlock": True,
+        "input.keyboard.xkb.layout": "gb",
+        "layout.preset-column-widths": ["proportion 0.33333", "proportion 0.5"],
+        "layout.focus-ring.active-color": "#cbbeff",
+    }
+    text = config.build_managed_text(managed)
+    assert "gaps 12" in text
+    assert "layout" in text and "focus-ring" in text
+    reparsed = kdl.parse(text)
+    roundtrip, _ = config.resolve_settings(reparsed, base_values={})
+    assert roundtrip["layout.gaps"] == 12
+    assert roundtrip["input.keyboard.xkb.layout"] == "gb"
+    assert roundtrip["layout.shadow.enabled"] is True
+    assert roundtrip["layout.shadow.offset.x"] == 2
+    assert roundtrip["layout.preset-column-widths"] == ["proportion 0.33333", "proportion 0.5"]
+    # Syntax check via niri validate when niri is installed.
+    if command_available("niri"):
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "candidate.kdl"
+            ok, error = config.validate_kdl(candidate, text)
+            assert ok, error
+
+
+def command_available(name: str) -> bool:
+    import shutil
+
+    return shutil.which(name) is not None
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_config, default_managed, default_outputs = config.default_paths()
+    parser = argparse.ArgumentParser(prog="niri-settings", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"niri-settings {__version__}")
+    parser.add_argument("--config", type=Path, default=default_config, help="Niri config.kdl path")
+    parser.add_argument("--managed", type=Path, default=default_managed, help="Managed niri-settings.kdl path")
+    parser.add_argument("--outputs", type=Path, default=default_outputs, help="Live outputs.kdl path")
+    parser.add_argument("--list-settings", action="store_true", help="Print every supported Niri setting and exit")
+    parser.add_argument("--json", action="store_true", help="With --list-settings, emit JSON")
+    parser.add_argument("--self-test", action="store_true", help="Run built-in checks without opening the GUI")
+    args = parser.parse_args(argv)
+
+    if args.list_settings:
+        list_settings(as_json=args.json)
+        return 0
+    if args.self_test:
+        self_test()
+        print("niri-settings: self-test passed")
+        return 0
+
+    from .app import run_gui
+
+    return run_gui(args.config, args.managed, args.outputs)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
