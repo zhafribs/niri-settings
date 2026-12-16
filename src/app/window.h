@@ -22,6 +22,7 @@ class Input;
 class Node;
 class RenderContext;
 class Renderer;
+class ScrollView;
 class ToplevelSurface;
 class WaylandConnection;
 struct KeyboardEvent;
@@ -50,14 +51,6 @@ public:
   [[nodiscard]] wl_surface* wlSurface() const noexcept;
 
 private:
-  struct PageInfo {
-    std::string id;
-    std::string title;
-    std::string glyph;
-    std::string description;
-    std::string keywords;
-  };
-
   void destroyWindow();
   void prepareFrame(bool needsUpdate, bool needsLayout);
   void buildScene(float width, float height);
@@ -68,14 +61,14 @@ private:
   void discardChanges();
   [[nodiscard]] bool hasPendingChanges() const noexcept { return !m_pending.empty(); }
   [[nodiscard]] const backend::Page* findPage(std::string_view id) const;
-  [[nodiscard]] std::vector<const backend::Page*> visiblePages() const;
-  [[nodiscard]] bool pageMatchesSearch(const backend::Page& page) const;
+  [[nodiscard]] bool optionMatchesSearch(const schema::Option& option) const;
 
-  std::unique_ptr<Node> buildHeader(Renderer& renderer, float scale);
-  std::unique_ptr<Node> buildFilterRow(float scale);
+  std::unique_ptr<Flex> buildHeader(Renderer& renderer, float scale);
+  std::unique_ptr<Flex> buildFilterRow(float scale);
+  std::unique_ptr<Flex> buildStatusBanner(float scale);
   std::unique_ptr<Node> buildSidebar(float scale);
-  std::unique_ptr<Node> buildContent(Renderer& renderer, float scale);
-  std::unique_ptr<Node> buildSettingsPage(Renderer& renderer, float scale);
+  std::unique_ptr<Flex> buildBody(Renderer& renderer, float scale);
+  std::unique_ptr<Node> buildContent(float scale);
 
   WaylandConnection* m_wayland = nullptr;
   RenderContext* m_renderContext = nullptr;
@@ -95,9 +88,13 @@ private:
 
   std::unordered_map<std::string, nlohmann::json> m_pending;
   std::unordered_map<std::string, std::unordered_set<std::string>> m_expandedSections;
+  std::unordered_set<std::string> m_seededPages;
   std::string m_activePage;
   std::string m_searchQuery;
   std::size_t m_searchCaret = 0;
+  bool m_showAdvanced = true;
+  bool m_showOverriddenOnly = false;
+  bool m_pendingResetPage = false;
   bool m_restoreSearchCaret = false;
   bool m_focusSearchOnRebuild = false;
   bool m_rebuildRequested = false;

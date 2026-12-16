@@ -566,7 +566,7 @@ def apply_outputs(
         if output.get("scale") is not None:
             children.append(kdl.Node("scale", [float(output["scale"])]))
         if output.get("transform"):
-            children.append(kdl.Node("transform", [str(output["transform"])]))
+            children.append(kdl.Node("transform", [transform_to_kdl(str(output["transform"]))]))
         if output.get("x") is not None and output.get("y") is not None:
             children.append(
                 kdl.Node(
@@ -627,7 +627,7 @@ def query_outputs() -> list[dict[str, Any]]:
                 "mode": mode_text,
                 "modes": modes,
                 "scale": float(logical.get("scale", 1.0)) if logical else 1.0,
-                "transform": str(logical.get("transform", "Normal")) if logical else "Normal",
+                "transform": transform_to_kdl(str(logical.get("transform", "Normal"))) if logical else "normal",
                 "x": int(logical.get("x", 0)) if logical else 0,
                 "y": int(logical.get("y", 0)) if logical else 0,
                 "focus_at_startup": False,

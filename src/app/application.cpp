@@ -175,13 +175,14 @@ bool Application::connectWayland() {
 }
 
 bool Application::initialize(
-    float uiScale, const std::filesystem::path& configPath,
+    float uiScale, bool scaleExplicit, const std::filesystem::path& configPath,
     const std::filesystem::path& managedPath, const std::filesystem::path& outputsPath,
     std::string initialPage
 ) {
-  m_uiScale = std::max(0.5F, uiScale);
   m_assets = app::locateAssets();
   m_state = backend::query(configPath, managedPath, outputsPath);
+  m_uiScale = scaleExplicit ? std::max(0.5F, uiScale)
+                            : std::clamp(m_state.uiScale, 0.5F, 4.0F);
 
   if (forwardToggleToRunningInstance()) {
     m_forwardedToggle = true;

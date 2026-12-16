@@ -32,6 +32,7 @@ namespace {
     bool help = false;
     bool version = false;
     float scale = 1.0F;
+    bool scaleExplicit = false;
     std::filesystem::path configPath = backend::defaultConfigPath();
     std::filesystem::path managedPath = backend::defaultManagedPath();
     std::filesystem::path outputsPath = backend::defaultOutputsPath();
@@ -113,6 +114,7 @@ namespace {
     if (const char* envScale = std::getenv("NIRI_SETTINGS_SCALE"); envScale != nullptr && envScale[0] != '\0') {
       if (const auto scale = parseScale(envScale); scale.has_value()) {
         options.scale = *scale;
+        options.scaleExplicit = true;
       }
     }
     for (int i = 1; i < argc; ++i) {
@@ -132,6 +134,7 @@ namespace {
           return std::nullopt;
         }
         options.scale = *scale;
+        options.scaleExplicit = true;
       } else if (arg == "--config" || arg == "-c" || arg == "--managed" || arg == "--outputs" || arg == "--page") {
         if (i + 1 >= argc) {
           error = std::string(arg) + " requires a value";
@@ -216,7 +219,7 @@ int main(int argc, char** argv) {
 
   kLog.info("niri-settings {} starting", NIRI_SETTINGS_VERSION);
   Application application;
-  if (!application.initialize(options->scale, options->configPath, options->managedPath, options->outputsPath, options->page)) {
+  if (!application.initialize(options->scale, options->scaleExplicit, options->configPath, options->managedPath, options->outputsPath, options->page)) {
     return 1;
   }
   return application.run();

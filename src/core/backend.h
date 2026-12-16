@@ -13,16 +13,34 @@
 namespace backend {
 
   struct Colors {
-    std::string background = "#141419ff";
-    std::string textPrimary = "#e8e8eaff";
-    std::string textMuted = "#8a8a92ff";
-    std::string accentPrimary = "#7aa3ffff";
-    std::string accentSecondary = "#f5c96bff";
-    std::string warning = "#f5c96bff";
-    std::string error = "#ff6b6bff";
-    std::string backdrop = "#0000007f";
-    std::string borderFocused = "#7aa3ffff";
-    std::string borderUnfocused = "#292933ff";
+    std::string primary = "#cbbeffff";
+    std::string onPrimary = "#32285eff";
+    std::string primaryContainer = "#493e76ff";
+    std::string onPrimaryContainer = "#e6deffff";
+    std::string secondary = "#cac3dcff";
+    std::string onSecondary = "#322e41ff";
+    std::string secondaryContainer = "#484458ff";
+    std::string onSecondaryContainer = "#e6dff9ff";
+    std::string tertiary = "#edb8cbff";
+    std::string onTertiary = "#492534ff";
+    std::string tertiaryContainer = "#623b4bff";
+    std::string onTertiaryContainer = "#ffd9e5ff";
+    std::string error = "#ffb4abff";
+    std::string onError = "#690005ff";
+    std::string errorContainer = "#93000aff";
+    std::string onErrorContainer = "#ffdad6ff";
+    std::string surface = "#141318ff";
+    std::string onSurface = "#e6e1e9ff";
+    std::string onSurfaceVariant = "#c9c4d0ff";
+    std::string surfaceContainerLow = "#1c1b20ff";
+    std::string surfaceContainer = "#201f24ff";
+    std::string surfaceContainerHigh = "#2b292fff";
+    std::string surfaceContainerHighest = "#36343aff";
+    std::string outlineVariant = "#48454eff";
+    std::string shadow = "#000000ff";
+    std::string scrim = "#000000ff";
+    std::string hover = "#623b4bff";
+    std::string onHover = "#ffd9e5ff";
   };
 
   struct Page {
@@ -45,6 +63,7 @@ namespace backend {
     std::filesystem::path managedPath;
     std::filesystem::path outputsPath;
     Colors colors;
+    float uiScale = 1.0F;
   };
 
   struct ApplyResult {

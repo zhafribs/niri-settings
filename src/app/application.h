@@ -26,7 +26,7 @@ public:
   Application(const Application&) = delete;
   Application& operator=(const Application&) = delete;
 
-  bool initialize(float uiScale, const std::filesystem::path& configPath,
+  bool initialize(float uiScale, bool scaleExplicit, const std::filesystem::path& configPath,
                   const std::filesystem::path& managedPath, const std::filesystem::path& outputsPath,
                   std::string initialPage = "overview");
   int run();

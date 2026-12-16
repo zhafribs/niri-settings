@@ -1,9 +1,12 @@
 #include "app/schema_form.h"
 
 #include "ui/builders.h"
+#include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/list_drag.h"
 #include "ui/controls/list_editor.h"
+#include "ui/controls/select.h"
+#include "ui/controls/slider.h"
 #include "ui/palette.h"
 #include "ui/style.h"
 
@@ -35,13 +38,13 @@ namespace {
     return text;
   }
 
-  std::string formatValue(double value, std::string_view unit) {
-    std::string text = formatNumber(value);
-    if (!unit.empty()) {
-      text += " ";
-      text += unit;
+  std::optional<double> parseDouble(std::string_view text) {
+    double value = 0.0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) {
+      return std::nullopt;
     }
-    return text;
+    return value;
   }
 
   std::string enumLabel(std::string_view value) {
@@ -206,35 +209,27 @@ namespace {
       return ui::segmented({
           .options = std::move(options),
           .selectedIndex = selected,
-          .fontSize = Style::fontSizeCaption * context.scale,
           .scale = context.scale,
-          .compact = true,
-          .width = std::max(220.0F, 82.0F * static_cast<float>(choices.size())) * context.scale,
           .onChange = publish,
       });
     }
 
-    auto row = ui::row({
-        .align = FlexAlign::Center,
-        .wrap = true,
-        .gap = Style::spaceXs * context.scale,
-        .fillWidth = true,
-    });
-    for (std::size_t i = 0; i < choices.size(); ++i) {
-      const bool isSelected = i == selected;
-      row->addChild(ui::button({
-          .text = choiceLabel(choices[i]),
-          .fontSize = Style::fontSizeCaption * context.scale,
-          .selected = isSelected,
-          .variant = isSelected ? ButtonVariant::Primary : ButtonVariant::Default,
-          .minHeight = Style::controlHeightSm * context.scale,
-          .paddingV = Style::spaceXs * context.scale,
-          .paddingH = Style::spaceSm * context.scale,
-          .radius = Style::scaledRadiusMd(context.scale),
-          .onClick = [publish, i]() { publish(i); },
-      }));
+    std::vector<std::string> options;
+    options.reserve(choices.size());
+    for (const std::optional<std::string>& choice : choices) {
+      options.push_back(choiceLabel(choice));
     }
-    return row;
+    return ui::select({
+        .options = std::move(options),
+        .selectedIndex = selected,
+        .fontSize = Style::fontSizeBody * context.scale,
+        .controlHeight = Style::controlHeight * context.scale,
+        .glyphSize = Style::fontSizeBody * context.scale,
+        .width = 190.0F * context.scale,
+        .height = Style::controlHeight * context.scale,
+        .onSelectionChanged =
+            [publish](std::size_t index, std::string_view /*label*/) { publish(index); },
+    });
   }
 
   double fallbackNumber(const schema::Option& option) {
@@ -272,10 +267,7 @@ namespace {
     return ui::segmented({
         .options = std::move(options),
         .selectedIndex = selected,
-        .fontSize = Style::fontSizeCaption * context.scale,
         .scale = context.scale,
-        .compact = true,
-        .width = 260.0F * context.scale,
         .onChange =
             [includeDefault, stage = context.stage, clear = context.clear](std::size_t index) {
               if (includeDefault && index == 0) {
@@ -306,7 +298,6 @@ namespace {
         .value = intValue(context),
         .scale = context.scale,
         .valueSuffix = suffix,
-        .width = 170.0F * context.scale,
         .onValueCommitted =
             [stage = context.stage](int value) {
               if (stage != nullptr) {
@@ -322,41 +313,90 @@ namespace {
     const double range = std::max(0.0, maximum - minimum);
     const double step = range <= 2.0 ? 0.01 : range <= 20.0 ? 0.1 : 1.0;
     const double current = floatValue(context);
+    const float scale = context.scale;
 
-    auto valueLabel = ui::label({
-        .text = formatValue(current, context.unit),
-        .fontSize = Style::fontSizeMini * context.scale,
-        .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+    auto wrap = ui::row({
+        .align = FlexAlign::Center,
+        .gap = Style::spaceSm * scale,
     });
-    Label* valueLabelPtr = valueLabel.get();
 
+    Input* valueInputPtr = nullptr;
+    auto valueInput = ui::input({
+        .out = &valueInputPtr,
+        .value = formatNumber(current),
+        .fontSize = Style::fontSizeCaption * scale,
+        .controlHeight = Style::controlHeightSm * scale,
+        .horizontalPadding = Style::spaceXs * scale,
+        .width = 50.0F * scale,
+        .height = Style::controlHeightSm * scale,
+    });
+
+    Slider* sliderPtr = nullptr;
     auto slider = ui::slider({
+        .out = &sliderPtr,
         .minValue = minimum,
         .maxValue = maximum,
         .step = step,
         .value = current,
-        .enabled = true,
-        .flexGrow = 1.0F,
+        .trackHeight = Style::sliderTrackHeight * scale,
+        .thumbSize = Style::sliderThumbSize * scale,
+        .controlHeight = Style::controlHeight * scale,
+        .width = Style::sliderDefaultWidth * scale,
+        .height = Style::controlHeight * scale,
         .onValueChanged =
-            [valueLabelPtr, unit = context.unit](double value) {
-              valueLabelPtr->setText(formatValue(value, unit));
+            [valueInputPtr](double value) {
+              valueInputPtr->setInvalid(false);
+              valueInputPtr->setValue(formatNumber(value));
             },
     });
-    Slider* sliderPtr = slider.get();
+    valueInputPtr->setValue(formatNumber(sliderPtr->value()));
+
+    const auto commit = [valueInputPtr, sliderPtr, minimum, maximum, current, stage = context.stage](
+                            const std::string& text) -> bool {
+      const std::optional<double> parsed = parseDouble(text);
+      if (!parsed.has_value() || *parsed < minimum || *parsed > maximum) {
+        valueInputPtr->setInvalid(true);
+        return false;
+      }
+      valueInputPtr->setInvalid(false);
+      sliderPtr->setValue(*parsed);
+      const double snapped = sliderPtr->value();
+      valueInputPtr->setValue(formatNumber(snapped));
+      if (stage != nullptr && std::abs(snapped - current) > 1e-9) {
+        stage(nlohmann::json(snapped));
+      }
+      return true;
+    };
+    valueInput->setOnChange([valueInputPtr](const std::string& /*text*/) { valueInputPtr->setInvalid(false); });
+    valueInput->setOnSubmit([commit](const std::string& text) { (void)commit(text); });
+    valueInput->setOnFocusLoss([commit, valueInputPtr] { (void)commit(valueInputPtr->value()); });
     sliderPtr->setOnDragEnd([sliderPtr, current, stage = context.stage]() {
       if (stage != nullptr && std::abs(sliderPtr->value() - current) > 1e-9) {
         stage(nlohmann::json(sliderPtr->value()));
       }
     });
 
-    auto column = ui::column({
-        .align = FlexAlign::Stretch,
-        .gap = Style::spaceXs * context.scale,
-        .fillWidth = true,
-    });
-    column->addChild(std::move(slider));
-    column->addChild(std::move(valueLabel));
-    return column;
+    wrap->addChild(std::move(slider));
+    wrap->addChild(std::move(valueInput));
+    if (!context.unit.empty()) {
+      wrap->addChild(
+          ui::row(
+              {
+                  .align = FlexAlign::Center,
+                  .justify = FlexJustify::Start,
+                  .width = 36.0F * scale,
+              },
+              ui::label(
+                  {
+                      .text = context.unit,
+                      .fontSize = Style::fontSizeCaption * scale,
+                      .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                  }
+              )
+          )
+      );
+    }
+    return wrap;
   }
 
   std::unique_ptr<Node> buildNullableScalar(const schema_form::Context& context, bool floating) {
@@ -436,10 +476,8 @@ namespace {
         .fontSize = Style::fontSizeBody * context.scale,
         .controlHeight = Style::controlHeight * context.scale,
         .horizontalPadding = Style::spaceSm * context.scale,
-        .clearButtonEnabled = true,
-        .invalid = false,
+        .width = 190.0F * context.scale,
         .height = Style::controlHeight * context.scale,
-        .flexGrow = 1.0F,
         .onSubmit = submit,
         .submitOnFocusLoss = true,
     });
@@ -539,10 +577,8 @@ namespace {
         .fontSize = Style::fontSizeBody * context.scale,
         .controlHeight = Style::controlHeight * context.scale,
         .horizontalPadding = Style::spaceSm * context.scale,
-        .clearButtonEnabled = true,
-        .invalid = false,
+        .width = 190.0F * context.scale,
         .height = Style::controlHeight * context.scale,
-        .flexGrow = 1.0F,
         .onSubmit = submit,
         .submitOnFocusLoss = true,
     }));

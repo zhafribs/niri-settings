@@ -89,7 +89,7 @@ CLI options:
 --scale <n>        UI scale, 0.5 through 4.0
 ```
 
-The UI is a C++ executable built against the vendored `vendor/noctalia-ui` (Noctalia 5.8.0) with the same header/sidebar/cards/controls and palette as Umbriel Settings. `niri-settings-backend` is an internal Python helper that owns the KDL parser/writer and `niri validate` integration.
+The UI is a C++ executable built against the vendored `vendor/noctalia-ui` (Noctalia 5.8.0) and mirrors Noctalia Settings' header, sidebar, cards, filter row, controls and Material 3 palette (read from `~/.config/umbriel/noctalia-palette.json`). By default it follows Noctalia's `accessibility.ui_scale`; `--scale` or `NIRI_SETTINGS_SCALE` overrides it. `niri-settings-backend` is an internal Python helper that owns the KDL parser/writer and `niri validate` integration.
 
 ## Displays
 
@@ -99,7 +99,7 @@ The Displays page queries `niri msg --json outputs` and edits output blocks dire
 include "outputs.kdl" optional=true
 ```
 
-The app writes output blocks and reloads Niri's configuration; live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
+The app writes output blocks, reloads Niri's configuration, and then runs the `nixos-btw` helper `niri-output-save` to copy the live output state into the shared per-machine `outputs.local.toml` (used by Umbriel and Niri Displays). Live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
 
 ## Notes
 

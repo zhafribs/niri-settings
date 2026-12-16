@@ -42,22 +42,34 @@ namespace {
         target = found->get<std::string>();
       }
     };
-    str("background", colors.background);
-    str("text_primary", colors.textPrimary);
-    str("text_muted", colors.textMuted);
-    str("accent_primary", colors.accentPrimary);
-    str("accent_secondary", colors.accentSecondary);
-    str("warning", colors.warning);
+    str("primary", colors.primary);
+    str("on_primary", colors.onPrimary);
+    str("primary_container", colors.primaryContainer);
+    str("on_primary_container", colors.onPrimaryContainer);
+    str("secondary", colors.secondary);
+    str("on_secondary", colors.onSecondary);
+    str("secondary_container", colors.secondaryContainer);
+    str("on_secondary_container", colors.onSecondaryContainer);
+    str("tertiary", colors.tertiary);
+    str("on_tertiary", colors.onTertiary);
+    str("tertiary_container", colors.tertiaryContainer);
+    str("on_tertiary_container", colors.onTertiaryContainer);
     str("error", colors.error);
-    str("backdrop", colors.backdrop);
-    if (const auto border = document.find("border"); border != document.end() && border->is_object()) {
-      if (const auto focused = border->find("focused"); focused != border->end() && focused->is_string()) {
-        colors.borderFocused = focused->get<std::string>();
-      }
-      if (const auto unfocused = border->find("unfocused"); unfocused != border->end() && unfocused->is_string()) {
-        colors.borderUnfocused = unfocused->get<std::string>();
-      }
-    }
+    str("on_error", colors.onError);
+    str("error_container", colors.errorContainer);
+    str("on_error_container", colors.onErrorContainer);
+    str("surface", colors.surface);
+    str("on_surface", colors.onSurface);
+    str("on_surface_variant", colors.onSurfaceVariant);
+    str("surface_container_low", colors.surfaceContainerLow);
+    str("surface_container", colors.surfaceContainer);
+    str("surface_container_high", colors.surfaceContainerHigh);
+    str("surface_container_highest", colors.surfaceContainerHighest);
+    str("outline_variant", colors.outlineVariant);
+    str("shadow", colors.shadow);
+    str("scrim", colors.scrim);
+    str("hover", colors.hover);
+    str("on_hover", colors.onHover);
     return colors;
   }
 
@@ -121,7 +133,9 @@ namespace backend {
           state.pages.push_back(std::move(page));
         }
       }
-      schema::Result parsed = schema::parse(document.value("options", nlohmann::json::array()).dump());
+      nlohmann::json schemaDocument = nlohmann::json::object();
+      schemaDocument["options"] = document.value("options", nlohmann::json::array());
+      schema::Result parsed = schema::parse(schemaDocument.dump());
       if (!parsed.ok()) {
         state.error = parsed.error;
         return state;
@@ -141,6 +155,9 @@ namespace backend {
       }
       state.warning = document.value("warning", "");
       state.colors = parseColors(document.value("colors", nlohmann::json::object()));
+      if (const auto scale = document.find("ui_scale"); scale != document.end() && scale->is_number()) {
+        state.uiScale = scale->get<float>();
+      }
       state.loaded = true;
     } catch (const std::exception& error) {
       state.error = std::format("could not parse backend state: {}", error.what());

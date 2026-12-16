@@ -18,60 +18,47 @@ namespace {
     return fallback;
   }
 
-  Color containerColor(const Color& surface, const Color& onSurface, float amount) {
-    Color tinted = lerpColor(surface, onSurface, amount);
-    tinted.a = 1.0F;
-    return tinted;
-  }
-
 } // namespace
 
 namespace app {
 
   void installPalette(const backend::State& state) {
-    const backend::Colors colors = state.colors;
-    const Color fallbackSurface = rgbaHex(0x141419ff);
-
-    const Color surface = parseOr(colors.background, fallbackSurface);
-    const Color onSurface = parseOr(colors.textPrimary, rgbaHex(0xe8e8eaff));
-    const Color onSurfaceVariant = parseOr(colors.textMuted, rgbaHex(0x8a8a92ff));
-    const Color primary = parseOr(colors.accentPrimary, rgbaHex(0x7aa3ffff));
-    const Color secondary = parseOr(colors.accentSecondary, rgbaHex(0xf5c96bff));
-    const Color tertiary = parseOr(colors.warning, rgbaHex(0xf5c96bff));
-    const Color error = parseOr(colors.error, rgbaHex(0xff6b6bff));
-    const Color outlineVariant = parseOr(colors.borderUnfocused, rgbaHex(0x292933ff));
+    const backend::Colors& colors = state.colors;
+    const auto color = [](const std::string& value, std::uint32_t fallback) {
+      return parseOr(value, rgbaHex(fallback));
+    };
 
     Palette palette;
-    palette.surface = surface;
-    palette.onSurface = onSurface;
-    palette.onSurfaceVariant = onSurfaceVariant;
-    palette.primary = primary;
-    palette.onPrimary = surface;
-    palette.primaryContainer = containerColor(surface, primary, 0.24F);
-    palette.onPrimaryContainer = onSurface;
-    palette.secondary = secondary;
-    palette.onSecondary = surface;
-    palette.secondaryContainer = containerColor(surface, secondary, 0.20F);
-    palette.onSecondaryContainer = onSurface;
-    palette.tertiary = tertiary;
-    palette.onTertiary = surface;
-    palette.tertiaryContainer = containerColor(surface, tertiary, 0.20F);
-    palette.onTertiaryContainer = onSurface;
-    palette.error = error;
-    palette.onError = surface;
-    palette.errorContainer = containerColor(surface, error, 0.22F);
-    palette.onErrorContainer = onSurface;
-    palette.surfaceContainerLow = containerColor(surface, onSurface, 0.035F);
-    palette.surfaceContainer = containerColor(surface, onSurface, 0.065F);
-    palette.surfaceContainerHigh = containerColor(surface, onSurface, 0.10F);
-    palette.surfaceContainerHighest = containerColor(surface, onSurface, 0.14F);
-    palette.outlineVariant = outlineVariant;
-    palette.shadow = rgba(0.0F, 0.0F, 0.0F, 0.65F);
-    palette.scrim = rgba(0.0F, 0.0F, 0.0F, 0.55F);
-    palette.hover = withAlpha(primary, 0.14F);
-    palette.onHover = onSurface;
+    palette.primary = color(colors.primary, 0xcbbeffff);
+    palette.onPrimary = color(colors.onPrimary, 0x32285eff);
+    palette.primaryContainer = color(colors.primaryContainer, 0x493e76ff);
+    palette.onPrimaryContainer = color(colors.onPrimaryContainer, 0xe6deffff);
+    palette.secondary = color(colors.secondary, 0xcac3dcff);
+    palette.onSecondary = color(colors.onSecondary, 0x322e41ff);
+    palette.secondaryContainer = color(colors.secondaryContainer, 0x484458ff);
+    palette.onSecondaryContainer = color(colors.onSecondaryContainer, 0xe6dff9ff);
+    palette.tertiary = color(colors.tertiary, 0xedb8cbff);
+    palette.onTertiary = color(colors.onTertiary, 0x492534ff);
+    palette.tertiaryContainer = color(colors.tertiaryContainer, 0x623b4bff);
+    palette.onTertiaryContainer = color(colors.onTertiaryContainer, 0xffd9e5ff);
+    palette.error = color(colors.error, 0xffb4abff);
+    palette.onError = color(colors.onError, 0x690005ff);
+    palette.errorContainer = color(colors.errorContainer, 0x93000aff);
+    palette.onErrorContainer = color(colors.onErrorContainer, 0xffdad6ff);
+    palette.surface = color(colors.surface, 0x141318ff);
+    palette.onSurface = color(colors.onSurface, 0xe6e1e9ff);
+    palette.onSurfaceVariant = color(colors.onSurfaceVariant, 0xc9c4d0ff);
+    palette.surfaceContainerLow = color(colors.surfaceContainerLow, 0x1c1b20ff);
+    palette.surfaceContainer = color(colors.surfaceContainer, 0x201f24ff);
+    palette.surfaceContainerHigh = color(colors.surfaceContainerHigh, 0x2b292fff);
+    palette.surfaceContainerHighest = color(colors.surfaceContainerHighest, 0x36343aff);
+    palette.outlineVariant = color(colors.outlineVariant, 0x48454eff);
+    palette.shadow = color(colors.shadow, 0x000000ff);
+    palette.scrim = color(colors.scrim, 0x000000ff);
+    palette.hover = color(colors.hover, 0x623b4bff);
+    palette.onHover = color(colors.onHover, 0xffd9e5ff);
     setPalette(palette);
-    setResolvedThemeLight(relativeLuminance(surface) > 0.5F);
+    setResolvedThemeLight(relativeLuminance(palette.surface) > 0.5F);
 
     Style::setCornerRadiusScale(1.0F);
     Style::setButtonBordersEnabled(true);

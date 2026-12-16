@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -113,62 +116,117 @@ def option_json(setting: Setting) -> dict[str, Any]:
     return entry
 
 
+PALETTE_DEFAULTS: dict[str, str] = {
+    "primary": "#cbbeffff",
+    "on_primary": "#32285eff",
+    "primary_container": "#493e76ff",
+    "on_primary_container": "#e6deffff",
+    "secondary": "#cac3dcff",
+    "on_secondary": "#322e41ff",
+    "secondary_container": "#484458ff",
+    "on_secondary_container": "#e6dff9ff",
+    "tertiary": "#edb8cbff",
+    "on_tertiary": "#492534ff",
+    "tertiary_container": "#623b4bff",
+    "on_tertiary_container": "#ffd9e5ff",
+    "error": "#ffb4abff",
+    "on_error": "#690005ff",
+    "error_container": "#93000aff",
+    "on_error_container": "#ffdad6ff",
+    "surface": "#141318ff",
+    "on_surface": "#e6e1e9ff",
+    "on_surface_variant": "#c9c4d0ff",
+    "surface_container_low": "#1c1b20ff",
+    "surface_container": "#201f24ff",
+    "surface_container_high": "#2b292fff",
+    "surface_container_highest": "#36343aff",
+    "outline_variant": "#48454eff",
+    "shadow": "#000000ff",
+    "scrim": "#000000ff",
+    "hover": "#623b4bff",
+    "on_hover": "#ffd9e5ff",
+}
+
+
+def _hex8(value: Any, fallback: str) -> str:
+    if not isinstance(value, str) or not value.startswith("#"):
+        return fallback
+    body = value[1:]
+    if len(body) == 6 and all(c in "0123456789abcdefABCDEF" for c in body):
+        return "#" + body.lower() + "ff"
+    if len(body) == 8 and all(c in "0123456789abcdefABCDEF" for c in body):
+        return "#" + body.lower()
+    return fallback
+
+
+def _normalize_palette(colors: dict[str, Any]) -> dict[str, str]:
+    return {key: _hex8(colors.get(key), fallback) for key, fallback in PALETTE_DEFAULTS.items()}
+
+
+def noctalia_ui_scale() -> float:
+    import tomllib
+
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    for path in (
+        state_home / "noctalia" / "settings.toml",
+        config.config_home() / "noctalia" / "config.toml",
+    ):
+        if not path.exists():
+            continue
+        try:
+            with path.open("rb") as handle:
+                document = tomllib.load(handle)
+            accessibility = document.get("accessibility")
+            if isinstance(accessibility, dict):
+                value = accessibility.get("ui_scale")
+                if isinstance(value, (int, float)) and value > 0:
+                    return float(value)
+        except Exception:
+            pass
+    return 1.0
+
+
 def colors_json() -> dict[str, Any]:
     import tomllib
 
-    # Noctalia's built-in Umbriel template renders the live wallpaper palette
-    # here and Umbriel config includes it automatically.
-    palette_file = config.config_home() / "umbriel" / "noctalia.toml"
+    # Noctalia's user template renders the full Material 3 palette here on every
+    # wallpaper/theme change, so the C++ UI matches Noctalia Settings exactly.
+    palette_file = config.config_home() / "umbriel" / "noctalia-palette.json"
     if palette_file.exists():
         try:
-            with palette_file.open("rb") as handle:
+            decoded = json.loads(palette_file.read_text(encoding="utf-8"))
+            if isinstance(decoded, dict) and ("surface" in decoded or "primary" in decoded):
+                return _normalize_palette(decoded)
+        except Exception:
+            pass
+
+    # Older/simple Umbriel palette table, used only before the full template runs.
+    umbriel_file = config.config_home() / "umbriel" / "noctalia.toml"
+    if umbriel_file.exists():
+        try:
+            with umbriel_file.open("rb") as handle:
                 document = tomllib.load(handle)
             colors = document.get("colors")
             if isinstance(colors, dict):
+                mapped = dict(PALETTE_DEFAULTS)
+                mapped.update(
+                    {
+                        "surface": colors.get("background", mapped["surface"]),
+                        "on_surface": colors.get("text_primary", mapped["on_surface"]),
+                        "on_surface_variant": colors.get("text_muted", mapped["on_surface_variant"]),
+                        "primary": colors.get("accent_primary", mapped["primary"]),
+                        "secondary": colors.get("accent_secondary", mapped["secondary"]),
+                        "tertiary": colors.get("warning", mapped["tertiary"]),
+                        "error": colors.get("error", mapped["error"]),
+                    }
+                )
                 border = colors.get("border") if isinstance(colors.get("border"), dict) else {}
-                return {
-                    "background": colors.get("background", "#141419ff"),
-                    "text_primary": colors.get("text_primary", "#e8e8eaff"),
-                    "text_muted": colors.get("text_muted", "#8a8a92ff"),
-                    "accent_primary": colors.get("accent_primary", "#7aa3ffff"),
-                    "accent_secondary": colors.get("accent_secondary", "#f5c96bff"),
-                    "warning": colors.get("warning", "#f5c96bff"),
-                    "error": colors.get("error", "#ff6b6bff"),
-                    "backdrop": colors.get("backdrop", "#0000007f"),
-                    "border": {
-                        "focused": border.get("focused", colors.get("accent_primary", "#7aa3ffff")),
-                        "unfocused": border.get("unfocused", "#292933ff"),
-                    },
-                }
+                mapped["outline_variant"] = border.get("unfocused", mapped["outline_variant"])
+                return _normalize_palette(mapped)
         except Exception:
             pass
-    try:
-        result = subprocess.run(
-            ["umbriel", "config", "get", "colors", "--json"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            decoded = json.loads(result.stdout)
-            if isinstance(decoded, dict) and isinstance(decoded.get("value"), dict):
-                return decoded["value"]
-            if isinstance(decoded, dict):
-                return decoded
-    except Exception:
-        pass
-    return {
-        "background": "#141419ff",
-        "text_primary": "#e8e8eaff",
-        "text_muted": "#8a8a92ff",
-        "accent_primary": "#7aa3ffff",
-        "accent_secondary": "#f5c96bff",
-        "warning": "#f5c96bff",
-        "error": "#ff6b6bff",
-        "backdrop": "#0000007f",
-        "border": {"focused": "#7aa3ffff", "unfocused": "#292933ff"},
-    }
+
+    return dict(PALETTE_DEFAULTS)
 
 
 def display_options(outputs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -346,6 +404,7 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         "managed_path": str(managed_path),
         "outputs_path": str(outputs_path),
         "colors": colors_json(),
+        "ui_scale": noctalia_ui_scale(),
     }
 
 
@@ -442,5 +501,19 @@ def backend_apply(
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "unknown error"
             return {"ok": True, "message": f"Saved, but Niri reload failed: {detail}"}
+        if outputs_changed:
+            savers = Path.home() / "nixos-btw" / "scripts" / "desktop" / "niri-output-save"
+            command = shutil.which("niri-output-save")
+            if command:
+                cmd = [command]
+            elif savers.exists():
+                cmd = [sys.executable, str(savers)]
+            else:
+                cmd = []
+            if cmd:
+                try:
+                    subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+                except Exception:
+                    pass
         return {"ok": True, "message": "Saved and reloaded Niri."}
     return {"ok": True, "message": "Nothing to apply."}
