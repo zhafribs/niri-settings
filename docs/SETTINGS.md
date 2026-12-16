@@ -269,7 +269,7 @@ All settings tracked by `niri_settings/schema.py` (Niri 26.04).
 ### Hot corners
 
 - **Disable hot corners** — `gestures.hot-corners.off` (bool; default: `False`)
-- **Top left** — `gestures.hot-corners.top-left` (bool; default: `False`)
+- **Top left** — `gestures.hot-corners.top-left` (bool; default: `True` — Niri enables it when no corner is configured)
 - **Top right** — `gestures.hot-corners.top-right` (bool; default: `False`)
 - **Bottom left** — `gestures.hot-corners.bottom-left` (bool; default: `False`)
 - **Bottom right** — `gestures.hot-corners.bottom-right` (bool; default: `False`)

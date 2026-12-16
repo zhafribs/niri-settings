@@ -83,6 +83,18 @@ binds {
     Mod+T { spawn "kitty"; }
 }
 '''
+    default_values, _ = config.resolve_settings([])
+    assert default_values["gestures.hot-corners.top-left"] is True
+    assert default_values["gestures.hot-corners.off"] is False
+    off_nodes = kdl.parse("gestures {\n    hot-corners {\n        off\n    }\n}\n")
+    off_values, _ = config.resolve_settings(off_nodes)
+    assert off_values["gestures.hot-corners.off"] is True
+    assert off_values["gestures.hot-corners.top-left"] is False
+    corner_nodes = kdl.parse("gestures {\n    hot-corners {\n        top-right\n    }\n}\n")
+    corner_values, _ = config.resolve_settings(corner_nodes)
+    assert corner_values["gestures.hot-corners.top-right"] is True
+    assert corner_values["gestures.hot-corners.top-left"] is False
+
     nodes = kdl.parse(sample)
     assert nodes[0].name == "input"
     values, found = config.resolve_settings(nodes)

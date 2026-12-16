@@ -429,8 +429,14 @@ def backend_apply(
     pending = payload.get("values")
     if not isinstance(pending, dict):
         pending = {}
+    hot_prefix = "gestures.hot-corners."
+    hot_corners = ("off", "top-left", "top-right", "bottom-left", "bottom-right")
+    hot_pending = {key: value for key, value in pending.items() if key.startswith(hot_prefix)}
+    hot_reset = bool(hot_pending) and all(value is None for value in hot_pending.values())
 
     for key, value in pending.items():
+        if key.startswith(hot_prefix):
+            continue
         if key.startswith("raw."):
             raw_key = key[4:]
             if value is None:
@@ -493,6 +499,36 @@ def backend_apply(
         else:
             value = str(value)
         merged[key] = value
+
+    if hot_reset:
+        for name in hot_corners:
+            merged.pop(hot_prefix + name, None)
+    elif hot_pending:
+        off = bool(state.effective.get(hot_prefix + "off", False))
+        corners = {
+            name: bool(state.effective.get(hot_prefix + name, name == "top-left"))
+            for name in hot_corners
+            if name != "off"
+        }
+        for key, value in hot_pending.items():
+            if value is None:
+                continue
+            name = key[len(hot_prefix) :]
+            if name == "off":
+                off = bool(value)
+            elif name in corners:
+                corners[name] = bool(value)
+        if off:
+            for name in corners:
+                corners[name] = False
+        elif not any(corners.values()):
+            if hot_prefix + "off" in hot_pending and not bool(hot_pending[hot_prefix + "off"]):
+                corners["top-left"] = True
+            else:
+                off = True
+        merged[hot_prefix + "off"] = off
+        for name, value in corners.items():
+            merged[hot_prefix + name] = value
 
     settings_changed = bool(pending) and any(not key.startswith("display.") for key in pending)
     outputs_changed = outputs_dirty

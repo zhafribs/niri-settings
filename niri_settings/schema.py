@@ -325,16 +325,22 @@ arg("Gestures", "Drag-and-drop edge workspace switch", "gestures.dnd-edge-worksp
     "Max speed", "float", 1500.0, min=0, max=1000000, unit="px/s")
 for corner in ("off", "top-left", "top-right", "bottom-left", "bottom-right"):
     label = "Disable hot corners" if corner == "off" else corner.replace("-", " ").capitalize()
+    description = (
+        "Disable all hot corners. Niri enables top-left by default when no corner is configured."
+        if corner == "off"
+        else "Trigger the overview at this monitor corner."
+    )
     add(
         "Gestures",
         "Hot corners",
         f"gestures.hot-corners.{corner}",
         label,
         "bool",
-        False,
+        corner == "top-left",
         form="child_flag",
         node_path=("gestures", "hot-corners"),
         child_name=corner,
+        description=description,
     )
 
 toggle("Gestures", "Recent windows (MRU)", "recent-windows.enabled", "Enable recent windows", True)
