@@ -14,6 +14,7 @@
 #include "ui/controls/flex.h"
 #include "ui/controls/glyph.h"
 #include "ui/controls/input.h"
+#include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/controls/select_dropdown_popup.h"
@@ -961,6 +962,125 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
     const bool overridden = isOverridden(option);
     const bool managed = m_state.managed.contains(option.path) || m_pending.contains(option.path);
 
+    if (option.form == "keybind") {
+      std::string chord = option.keyChord.empty() ? option.label : option.keyChord;
+      std::string action = option.keyAction;
+      bool stagedRemoval = false;
+      const auto pendingIt = m_pending.find(option.path);
+      if (pendingIt != m_pending.end()) {
+        if (pendingIt->second.is_null()) {
+          stagedRemoval = true;
+        } else if (pendingIt->second.is_object()) {
+          chord = pendingIt->second.value("chord", chord);
+          action = pendingIt->second.value("action", action);
+        }
+      }
+      auto chordState = std::make_shared<std::string>(chord);
+      auto actionState = std::make_shared<std::string>(action);
+      const auto stageKeybind = [this, path = option.path, chordState, actionState]() {
+        m_pending[std::string(path)] = nlohmann::json{{"chord", *chordState}, {"action", *actionState}};
+        m_notice.clear();
+        m_noticeError = false;
+        requestRebuild();
+      };
+      auto row = ui::row(
+          {
+              .align = FlexAlign::Center,
+              .gap = Style::spaceSm * scale,
+              .paddingV = 2.0F * scale,
+              .minHeight = Style::controlHeightSm * scale,
+              .fillWidth = true,
+          }
+      );
+      if (stagedRemoval) {
+        row->addChild(
+            makeStatusBadge(
+                "Removing", colorSpecFromRole(ColorRole::Error, 0.14F), colorSpecFromRole(ColorRole::Error), scale
+            )
+        );
+      }
+      row->addChild(
+          ui::input(
+              {
+                  .value = chord,
+                  .placeholder = "Mod+B",
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .controlHeight = Style::controlHeightSm * scale,
+                  .horizontalPadding = Style::spaceSm * scale,
+                  .width = 160.0F * scale,
+                  .height = Style::controlHeightSm * scale,
+                  .onChange = [chordState](const std::string& value) { *chordState = value; },
+                  .onSubmit = [chordState, stageKeybind](const std::string& value) {
+                    *chordState = value;
+                    stageKeybind();
+                  },
+                  .submitOnFocusLoss = true,
+              }
+          )
+      );
+      row->addChild(
+          ui::input(
+              {
+                  .value = action,
+                  .placeholder = "spawn \"firefox\"",
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .controlHeight = Style::controlHeightSm * scale,
+                  .horizontalPadding = Style::spaceSm * scale,
+                  .width = 340.0F * scale,
+                  .height = Style::controlHeightSm * scale,
+                  .flexGrow = 1.0F,
+                  .onChange = [actionState](const std::string& value) { *actionState = value; },
+                  .onSubmit = [actionState, stageKeybind](const std::string& value) {
+                    *actionState = value;
+                    stageKeybind();
+                  },
+                  .submitOnFocusLoss = true,
+              }
+          )
+      );
+      if (stagedRemoval) {
+        row->addChild(
+            ui::button(
+                {
+                    .glyph = "arrow-back-up",
+                    .glyphSize = Style::fontSizeBody * scale,
+                    .variant = ButtonVariant::Ghost,
+                    .tooltip = "Undo remove",
+                    .minWidth = Style::controlHeightSm * scale,
+                    .minHeight = Style::controlHeightSm * scale,
+                    .padding = Style::spaceXs * scale,
+                    .styleRadius = Style::radiusMd,
+                    .styleRadiusScale = scale,
+                    .onClick =
+                        [this, path = option.path]() {
+                          m_pending.erase(std::string(path));
+                          requestRebuild();
+                        },
+                }
+            )
+        );
+      } else {
+        row->addChild(
+            ui::button(
+                {
+                    .glyph = "trash",
+                    .glyphSize = Style::fontSizeBody * scale,
+                    .variant = ButtonVariant::Ghost,
+                    .tooltip = "Remove keybind",
+                    .minWidth = Style::controlHeightSm * scale,
+                    .minHeight = Style::controlHeightSm * scale,
+                    .padding = Style::spaceXs * scale,
+                    .styleRadius = Style::radiusMd,
+                    .styleRadiusScale = scale,
+                    .onClick = [clearValue, path = option.path]() { clearValue(path); },
+                }
+            )
+        );
+      }
+      parent.addChild(std::move(row));
+      return;
+    }
+
     auto copy = ui::column(
         {
             .align = FlexAlign::Stretch,
@@ -1001,23 +1121,6 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
             .gap = Style::spaceSm * scale,
         }
     );
-    if (option.form == "keybind") {
-      actions->addChild(
-          ui::button(
-              {
-                  .text = "Remove",
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .variant = ButtonVariant::Ghost,
-                  .minHeight = Style::controlHeightSm * scale,
-                  .paddingV = Style::spaceXs * scale,
-                  .paddingH = Style::spaceSm * scale,
-                  .styleRadius = Style::radiusMd,
-                  .styleRadiusScale = scale,
-                  .onClick = [clearValue, path = option.path]() { clearValue(path); },
-              }
-          )
-      );
-    }
     if (overridden) {
       actions->addChild(
           makeStatusBadge(
@@ -1064,8 +1167,7 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
     }
 
     const bool blockLayout = option.kind == schema::Kind::StringArray
-        || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map
-        || option.form == "keybind";
+        || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map;
     if (!blockLayout && control != nullptr) {
       actions->addChild(std::move(control));
     }
@@ -1182,7 +1284,8 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       }
     }
 
-    if (!options.empty()) {
+    const bool keybindsPage = m_activePage == "Keybinds";
+    if (!options.empty() || keybindsPage) {
       auto sectionColumn = ui::column(
           {
               .align = FlexAlign::Stretch,
@@ -1193,6 +1296,96 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       );
       Flex* sectionColumnRaw = sectionColumn.get();
       content->addChild(std::move(sectionColumn));
+      if (keybindsPage) {
+        auto addCard = ui::column(
+            {
+                .align = FlexAlign::Stretch,
+                .gap = Style::spaceSm * scale,
+                .configure =
+                    [scale](Flex& container) {
+                      container.setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
+                      container.setCardStyle(scale, kCardFillOpacity);
+                    },
+            },
+            makeLabel("Add keybind", Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold)
+        );
+        auto addRow = ui::row(
+            {
+                .align = FlexAlign::Center,
+                .gap = Style::spaceSm * scale,
+                .fillWidth = true,
+            }
+        );
+        addRow->addChild(
+            ui::input(
+                {
+                    .value = m_newKeyChord,
+                    .placeholder = "Mod+B",
+                    .fontSize = Style::fontSizeCaption * scale,
+                    .controlHeight = Style::controlHeightSm * scale,
+                    .horizontalPadding = Style::spaceSm * scale,
+                    .width = 160.0F * scale,
+                    .height = Style::controlHeightSm * scale,
+                    .onChange = [this](const std::string& value) { m_newKeyChord = value; },
+                }
+            )
+        );
+        addRow->addChild(
+            ui::input(
+                {
+                    .value = m_newKeyAction,
+                    .placeholder = "spawn \"firefox\"",
+                    .fontSize = Style::fontSizeCaption * scale,
+                    .controlHeight = Style::controlHeightSm * scale,
+                    .horizontalPadding = Style::spaceSm * scale,
+                    .width = 340.0F * scale,
+                    .height = Style::controlHeightSm * scale,
+                    .flexGrow = 1.0F,
+                    .onChange = [this](const std::string& value) { m_newKeyAction = value; },
+                }
+            )
+        );
+        addRow->addChild(
+            ui::button(
+                {
+                    .text = "Add",
+                    .fontSize = Style::fontSizeCaption * scale,
+                    .variant = ButtonVariant::Primary,
+                    .minHeight = Style::controlHeightSm * scale,
+                    .paddingV = Style::spaceXs * scale,
+                    .paddingH = Style::spaceSm * scale,
+                    .styleRadius = Style::radiusMd,
+                    .styleRadiusScale = scale,
+                    .onClick =
+                        [this]() {
+                          if (m_newKeyChord.empty() || m_newKeyAction.empty()) {
+                            m_notice = "Enter both a key chord and an action.";
+                            m_noticeError = true;
+                            requestRebuild();
+                            return;
+                          }
+                          nlohmann::json pending = nlohmann::json::object();
+                          pending["keybind.new"] = {
+                              {"chord", m_newKeyChord},
+                              {"action", m_newKeyAction},
+                          };
+                          backend::ApplyResult result =
+                              backend::apply(m_state.configPath, m_state.managedPath, m_state.outputsPath, pending);
+                          m_notice = result.message;
+                          m_noticeError = !result.ok;
+                          if (result.ok) {
+                            m_newKeyChord.clear();
+                            m_newKeyAction.clear();
+                            m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+                          }
+                          requestRebuild();
+                        },
+                }
+            )
+        );
+        addCard->addChild(std::move(addRow));
+        sectionColumnRaw->addChild(std::move(addCard));
+      }
       for (const std::string& section : sections) {
         Button* pill = nullptr;
         groupJumpRow->addChild(
@@ -1216,7 +1409,7 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
           }
         }
       }
-    } else {
+    } else if (!keybindsPage) {
       content->addChild(makeEmptyState(scale));
     }
   }

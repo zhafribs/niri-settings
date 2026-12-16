@@ -51,6 +51,9 @@ namespace schema {
     std::string placeholder;
     std::string niriKind;
     std::string form;
+    std::string keyChord;
+    std::string keyAction;
+    std::string keyTitle;
     bool explicitDefault = true;
   };
 

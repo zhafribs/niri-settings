@@ -42,7 +42,7 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Animations | Global on/off and slowdown, per-animation KDL bodies |
 | System | Environment variables and all debug options |
 | Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`; search, edit the KDL action, or remove a binding (validated with `niri validate` before saving) |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category; search, edit chord/action, remove, or add a new binding (validated with `niri validate` before saving) |
 | Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
 | Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks |
 

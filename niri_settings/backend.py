@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -326,13 +327,74 @@ def binds_path(config_path: Path) -> Path:
     return config_path.parent / "binds.kdl"
 
 
-def active_keybinds(config_path: Path) -> list[tuple[str, str, str]]:
+def _brace_delta(line: str) -> int:
+    delta = 0
+    in_string = False
+    escaped = False
+    for char in line:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            delta += 1
+        elif char == "}":
+            delta -= 1
+    return delta
+
+
+def parse_bind_categories(text: str, count: int) -> list[str]:
+    categories: list[str] = []
+    current = "Keybinds"
+    depth = 0
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        comment = re.match(r'//\s*#"(.*)"\s*$', stripped)
+        if comment:
+            current = comment.group(1)
+            continue
+        if not stripped or stripped.startswith("//"):
+            continue
+        before = depth
+        if before == 1 and not stripped.startswith("}"):
+            categories.append(current)
+        depth += _brace_delta(stripped)
+    while len(categories) < count:
+        categories.append("Keybinds")
+    return categories[:count]
+
+
+def serialize_binds_file(binds_node: kdl.Node, categories: list[str]) -> str:
+    lines = ["binds {"]
+    last_category: str | None = None
+    for index, child in enumerate(binds_node.children):
+        category = categories[index] if index < len(categories) else "Keybinds"
+        if category != last_category:
+            lines.append(f'    // #"{category}"')
+            last_category = category
+        lines.append("    " + kdl.serialize_node(child, inline=True))
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def active_keybinds(config_path: Path) -> list[tuple[str, str, str, str]]:
     path = binds_path(config_path)
+    categories: list[str] = []
     if path.exists():
         try:
-            nodes = kdl.parse(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            nodes = kdl.parse(text)
         except Exception:
             return []
+        binds_nodes = [node for node in nodes if node.name == "binds"]
+        bind_count = sum(len(node.children) for node in binds_nodes)
+        categories = parse_bind_categories(text, bind_count)
     else:
         if not config_path.exists():
             return []
@@ -340,15 +402,19 @@ def active_keybinds(config_path: Path) -> list[tuple[str, str, str]]:
             nodes = kdl.load_with_includes(config_path)
         except Exception:
             return []
-    binds: list[tuple[str, str, str]] = []
+    binds: list[tuple[str, str, str, str]] = []
+    bind_index = 0
     for node in nodes:
         if node.name != "binds":
             continue
         for chord in node.children:
             action = "; ".join(kdl.serialize_node(child, inline=True) for child in chord.children)
             title = chord.props.get("hotkey-overlay-title")
-            description = f"{title} · {action}" if isinstance(title, str) and title else action
-            binds.append((chord.name, action, description))
+            title_text = title if isinstance(title, str) else ""
+            description = f"{title_text} · {action}" if title_text else action
+            category = categories[bind_index] if bind_index < len(categories) else "Keybinds"
+            binds.append((category, chord.name, action, description))
+            bind_index += 1
     return binds
 
 ACTIVE_RAW_SECTIONS = {
@@ -443,7 +509,7 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         )
         values[key] = lines
 
-    for index, (chord, action, description) in enumerate(active_keybinds(config_path)):
+    for index, (category, chord, action, description) in enumerate(active_keybinds(config_path)):
         key = f"keybind.{index}"
         options.append(
             {
@@ -452,9 +518,11 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
                 "has_default": True,
                 "default": action,
                 "page": "Keybinds",
-                "section": "Active keybinds",
+                "section": category,
                 "label": chord,
                 "description": description,
+                "chord": chord,
+                "action": action,
                 "niri_kind": "keybind",
                 "form": "keybind",
             }
@@ -503,7 +571,12 @@ def backend_apply(
     hot_pending = {key: value for key, value in pending.items() if key.startswith(hot_prefix)}
     hot_reset = bool(hot_pending) and all(value is None for value in hot_pending.values())
     bind_prefix = "keybind."
-    bind_pending = {key: value for key, value in pending.items() if key.startswith(bind_prefix)}
+    bind_new = pending.get("keybind.new")
+    bind_pending = {
+        key: value
+        for key, value in pending.items()
+        if key.startswith(bind_prefix) and key != "keybind.new"
+    }
 
     for key, value in pending.items():
         if key.startswith(hot_prefix) or key.startswith(bind_prefix):
@@ -602,7 +675,7 @@ def backend_apply(
             merged[hot_prefix + name] = value
 
     bind_content: str | None = None
-    if bind_pending:
+    if bind_pending or bind_new is not None:
         path = binds_path(config_path)
         if not path.exists():
             return {
@@ -610,11 +683,13 @@ def backend_apply(
                 "message": f"Keybind file not found: {path}. Rebuild once to seed it before editing keybinds.",
             }
         try:
-            bind_nodes = kdl.parse(path.read_text(encoding="utf-8"))
+            bind_text = path.read_text(encoding="utf-8")
+            bind_nodes = kdl.parse(bind_text)
             binds_node = next((node for node in bind_nodes if node.name == "binds"), None)
             if binds_node is None:
                 raise ValueError("binds.kdl has no binds block")
             children = list(binds_node.children)
+            categories = parse_bind_categories(bind_text, len(children))
             for key, value in sorted(
                 bind_pending.items(),
                 key=lambda item: int(item[0][len(bind_prefix) :]),
@@ -625,15 +700,39 @@ def backend_apply(
                     continue
                 if value is None:
                     del children[index]
+                    del categories[index]
                     continue
-                chord = children[index].copy()
-                action_nodes = kdl.parse(f"__action__ {{\n{str(value)}\n}}")
-                if len(action_nodes) != 1 or action_nodes[0].name != "__action__" or not action_nodes[0].children:
-                    raise ValueError(f"Invalid keybind action: {value}")
-                chord.children = action_nodes[0].children
-                children[index] = chord
+                old_chord = children[index]
+                if isinstance(value, dict):
+                    chord_text = str(value.get("chord", "")).strip()
+                    action_text = str(value.get("action", "")).strip()
+                else:
+                    chord_text = old_chord.name
+                    action_text = str(value).strip()
+                if not chord_text or not action_text:
+                    raise ValueError("Keybind chord and action are required")
+                parsed_chords = kdl.parse(f"{chord_text} {{\n{action_text}\n}}")
+                if len(parsed_chords) != 1:
+                    raise ValueError(f"Invalid keybind: {chord_text}")
+                new_chord = parsed_chords[0]
+                new_chord.props = {**old_chord.props, **new_chord.props}
+                if not new_chord.children:
+                    raise ValueError(f"Invalid keybind action: {action_text}")
+                children[index] = new_chord
+            if bind_new is not None:
+                if not isinstance(bind_new, dict):
+                    raise ValueError("Invalid new keybind")
+                chord_text = str(bind_new.get("chord", "")).strip()
+                action_text = str(bind_new.get("action", "")).strip()
+                if not chord_text or not action_text:
+                    raise ValueError("Keybind chord and action are required")
+                parsed_chords = kdl.parse(f"{chord_text} {{\n{action_text}\n}}")
+                if len(parsed_chords) != 1 or not parsed_chords[0].children:
+                    raise ValueError(f"Invalid new keybind: {chord_text}")
+                children.append(parsed_chords[0])
+                categories.append("Custom")
             binds_node.children = children
-            bind_content = kdl.serialize_nodes(bind_nodes)
+            bind_content = serialize_binds_file(binds_node, categories)
         except Exception as error:
             return {"ok": False, "message": f"Invalid keybind KDL: {error}"}
         ok, error = config.validate_kdl(path, bind_content)
@@ -641,7 +740,10 @@ def backend_apply(
             return {"ok": False, "message": "Niri rejected the keybind change:\n" + error}
 
     settings_changed = bool(pending) and any(
-        not key.startswith("display.") and not key.startswith(bind_prefix) for key in pending
+        not key.startswith("display.")
+        and not key.startswith(bind_prefix)
+        and key != "keybind.new"
+        for key in pending
     )
     outputs_changed = outputs_dirty
     if settings_changed:

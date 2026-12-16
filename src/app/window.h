@@ -95,6 +95,8 @@ private:
   std::unordered_set<std::string> m_seededPages;
   std::string m_activePage;
   std::string m_searchQuery;
+  std::string m_newKeyChord;
+  std::string m_newKeyAction;
   std::size_t m_searchCaret = 0;
   bool m_showAdvanced = true;
   bool m_showOverriddenOnly = false;

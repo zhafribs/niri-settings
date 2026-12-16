@@ -241,6 +241,9 @@ namespace schema {
         readString("placeholder", option.placeholder);
         readString("niri_kind", option.niriKind);
         readString("form", option.form);
+        readString("chord", option.keyChord);
+        readString("action", option.keyAction);
+        readString("title", option.keyTitle);
         if (const auto hasDefault = entry.find("has_default");
             hasDefault != entry.end() && hasDefault->is_boolean()) {
           option.explicitDefault = hasDefault->get<bool>();
