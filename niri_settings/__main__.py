@@ -137,6 +137,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list-settings", action="store_true", help="Print every supported Niri setting and exit")
     parser.add_argument("--json", action="store_true", help="With --list-settings, emit JSON")
     parser.add_argument("--self-test", action="store_true", help="Run built-in checks without opening the GUI")
+    parser.add_argument("--backend-state", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-apply", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.list_settings:
@@ -146,6 +148,19 @@ def main(argv: list[str] | None = None) -> int:
         self_test()
         print("niri-settings: self-test passed")
         return 0
+    if args.backend_state or args.backend_apply is not None:
+        from . import backend
+
+        if args.backend_state:
+            print(json.dumps(backend.backend_state(args.config, args.managed, args.outputs)))
+            return 0
+        try:
+            payload = json.loads(args.backend_apply.read_text(encoding="utf-8"))
+            result = backend.backend_apply(args.config, args.managed, args.outputs, payload)
+        except Exception as error:  # noqa: BLE001
+            result = {"ok": False, "message": str(error)}
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
 
     from .app import run_gui
 

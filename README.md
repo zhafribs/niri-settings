@@ -1,8 +1,8 @@
 # Niri Settings
 
-A standalone GTK4 settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor.
+A standalone settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with the same **Noctalia UI 5.8.0** C++ library, layout, palette and controls as [Umbriel Settings](https://github.com/zhafribs/umbriel-settings).
 
-The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options are generated from a schema catalog (`niri_settings/schema.py`). Outputs, autostart and KDL-only sections (window rules, layer rules, named workspaces, keybinds) have dedicated pages.
+The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. Outputs, autostart and KDL-only sections (window rules, layer rules, named workspaces, keybinds) are included on dedicated pages.
 
 ## Managed configuration contract
 
@@ -67,7 +67,14 @@ Development shell:
 
 ```sh
 nix develop
-PYTHONPATH="$PWD" python3 -m niri_settings
+meson setup build
+meson compile -C build
+./build/niri-settings
+```
+
+Backend/CLI checks:
+
+```sh
 PYTHONPATH="$PWD" python3 -m niri_settings --self-test
 PYTHONPATH="$PWD" python3 -m niri_settings --list-settings
 ```
@@ -78,10 +85,11 @@ CLI options:
 --config <path>    Niri config.kdl path (default ~/.config/niri/config.kdl)
 --managed <path>   Managed fragment path (default ~/.config/niri/niri-settings.kdl)
 --outputs <path>   Live output include path (default ~/.config/niri/outputs.kdl)
---list-settings    Print every supported setting
---json             JSON output for --list-settings
---self-test        Run built-in parser/writer checks
+--page <id>        Open a page (General, Input, Layout, Displays, ...)
+--scale <n>        UI scale, 0.5 through 4.0
 ```
+
+The UI is a C++ executable built against the vendored `vendor/noctalia-ui` (Noctalia 5.8.0) with the same header/sidebar/cards/controls and palette as Umbriel Settings. `niri-settings-backend` is an internal Python helper that owns the KDL parser/writer and `niri validate` integration.
 
 ## Displays
 

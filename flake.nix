@@ -18,15 +18,20 @@
         niri-settings = default;
       });
 
-      devShells = forEachSystem ({ pkgs }: {
-        default = pkgs.mkShell {
-          packages = [ pkgs.python3 pkgs.python3Packages.pygobject3 pkgs.gtk4 pkgs.gobject-introspection ];
-          shellHook = ''
-            export GI_TYPELIB_PATH="${pkgs.gtk4}/lib/girepository-1.0:${pkgs.gobject-introspection}/lib/girepository-1.0''${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
-            echo "niri-settings dev shell | PYTHONPATH=$PWD python3 -m niri_settings"
-          '';
-        };
-      });
+      devShells = forEachSystem ({ pkgs }:
+        let package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        in {
+          default = pkgs.mkShell {
+            inputsFrom = [ package ];
+            packages = [ pkgs.meson pkgs.ninja pkgs.pkg-config pkgs.just pkgs.python3 ];
+            shellHook = ''
+              export NIRI_SETTINGS_ASSETS_DIR="$PWD/assets"
+              export NIRI_SETTINGS_LIBRARY_ASSETS_DIR="$PWD/vendor/noctalia-ui/assets"
+              export PYTHONPATH="$PWD''${PYTHONPATH:+:$PYTHONPATH}"
+              echo "niri-settings dev shell | meson setup build && meson compile -C build"
+            '';
+          };
+        });
 
       apps = forEachSystem ({ pkgs }: {
         default = {

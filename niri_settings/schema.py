@@ -37,9 +37,9 @@ class Setting:
         if self.node_path is not None:
             return self.node_path
         parts = tuple(self.key.split("."))
-        if self.form in ("toggle",):
+        if self.form in ("toggle", "property", "optional_property", "repeated_child"):
             return parts[:-1]
-        if self.form in ("property", "optional_property", "repeated_child"):
+        if self.form == "child_flag":
             return parts[:-1]
         return parts
 

@@ -1,0 +1,188 @@
+#include "core/backend.h"
+
+#include "core/command.h"
+#include "core/file_io.h"
+#include "core/log.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unistd.h>
+
+namespace {
+
+  constexpr Logger kLog("backend");
+
+  std::string backendExecutable() {
+    if (const char* overridePath = std::getenv("NIRI_SETTINGS_BACKEND");
+        overridePath != nullptr && overridePath[0] != '\0') {
+      return overridePath;
+    }
+    return "niri-settings-backend";
+  }
+
+  std::filesystem::path homeDirectory() {
+    if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      return home;
+    }
+    return ".";
+  }
+
+  backend::Colors parseColors(const nlohmann::json& document) {
+    backend::Colors colors;
+    if (!document.is_object()) {
+      return colors;
+    }
+    const auto str = [&](std::string_view key, std::string& target) {
+      if (const auto found = document.find(std::string(key)); found != document.end() && found->is_string()) {
+        target = found->get<std::string>();
+      }
+    };
+    str("background", colors.background);
+    str("text_primary", colors.textPrimary);
+    str("text_muted", colors.textMuted);
+    str("accent_primary", colors.accentPrimary);
+    str("accent_secondary", colors.accentSecondary);
+    str("warning", colors.warning);
+    str("error", colors.error);
+    str("backdrop", colors.backdrop);
+    if (const auto border = document.find("border"); border != document.end() && border->is_object()) {
+      if (const auto focused = border->find("focused"); focused != border->end() && focused->is_string()) {
+        colors.borderFocused = focused->get<std::string>();
+      }
+      if (const auto unfocused = border->find("unfocused"); unfocused != border->end() && unfocused->is_string()) {
+        colors.borderUnfocused = unfocused->get<std::string>();
+      }
+    }
+    return colors;
+  }
+
+  std::vector<std::string> stateArgs(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath
+  ) {
+    return {
+        "--config", configPath.string(),
+        "--managed", managedPath.string(),
+        "--outputs", outputsPath.string(),
+    };
+  }
+
+} // namespace
+
+namespace backend {
+
+  std::filesystem::path defaultConfigPath() {
+    const char* xdg = std::getenv("XDG_CONFIG_HOME");
+    const std::filesystem::path configHome = xdg != nullptr && xdg[0] != '\0'
+        ? std::filesystem::path(xdg)
+        : homeDirectory() / ".config";
+    return configHome / "niri" / "config.kdl";
+  }
+
+  std::filesystem::path defaultManagedPath() {
+    return defaultConfigPath().parent_path() / "niri-settings.kdl";
+  }
+
+  std::filesystem::path defaultOutputsPath() {
+    return defaultConfigPath().parent_path() / "outputs.kdl";
+  }
+
+  State query(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath
+  ) {
+    State state;
+    state.configPath = configPath;
+    state.managedPath = managedPath;
+    state.outputsPath = outputsPath;
+    std::vector<std::string> args = {backendExecutable(), "--backend-state"};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const command::Result result = command::run(args, std::chrono::seconds(20));
+    if (!result.ok()) {
+      state.error = !result.err.empty() ? result.err : !result.out.empty() ? result.out : "backend failed";
+      return state;
+    }
+    try {
+      const nlohmann::json document = nlohmann::json::parse(result.out);
+      if (document.contains("pages") && document["pages"].is_array()) {
+        for (const auto& item : document["pages"]) {
+          Page page;
+          page.id = item.value("id", "");
+          page.title = item.value("title", "");
+          page.glyph = item.value("glyph", "settings");
+          page.description = item.value("description", "");
+          page.keywords = item.value("keywords", "");
+          state.pages.push_back(std::move(page));
+        }
+      }
+      schema::Result parsed = schema::parse(document.value("options", nlohmann::json::array()).dump());
+      if (!parsed.ok()) {
+        state.error = parsed.error;
+        return state;
+      }
+      state.catalog = std::move(parsed.catalog);
+      if (document.contains("values") && document["values"].is_object()) {
+        for (const auto& [key, value] : document["values"].items()) {
+          state.values[key] = value;
+        }
+      }
+      if (document.contains("managed") && document["managed"].is_array()) {
+        for (const auto& item : document["managed"]) {
+          if (item.is_string()) {
+            state.managed.insert(item.get<std::string>());
+          }
+        }
+      }
+      state.warning = document.value("warning", "");
+      state.colors = parseColors(document.value("colors", nlohmann::json::object()));
+      state.loaded = true;
+    } catch (const std::exception& error) {
+      state.error = std::format("could not parse backend state: {}", error.what());
+    }
+    return state;
+  }
+
+  ApplyResult apply(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const nlohmann::json& pending
+  ) {
+    ApplyResult out;
+    const std::filesystem::path payload =
+        std::filesystem::temp_directory_path() /
+        std::format("niri-settings-apply-{}-{}.json", static_cast<long>(::getpid()),
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+    std::string error;
+    if (!files::writeTextAtomic(payload, nlohmann::json{{"values", pending}}.dump(), &error)) {
+      out.message = "Could not write backend request: " + error;
+      return out;
+    }
+    std::vector<std::string> args = {backendExecutable(), "--backend-apply", payload.string()};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const command::Result result = command::run(args, std::chrono::seconds(30));
+    std::error_code ec;
+    std::filesystem::remove(payload, ec);
+    try {
+      const nlohmann::json document = nlohmann::json::parse(result.out);
+      out.ok = document.value("ok", false);
+      out.message = document.value("message", "");
+      if (!out.ok && out.message.empty()) {
+        out.message = result.err.empty() ? "backend failed" : result.err;
+      }
+    } catch (const std::exception&) {
+      out.ok = false;
+      out.message = !result.err.empty() ? result.err : result.out.empty() ? "backend failed" : result.out;
+    }
+    if (!out.ok) {
+      kLog.warn("apply failed: {}", out.message);
+    }
+    return out;
+  }
+
+} // namespace backend
