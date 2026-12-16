@@ -187,11 +187,9 @@ def noctalia_ui_scale() -> float:
 
 
 def colors_json() -> dict[str, Any]:
-    import tomllib
-
-    # Noctalia's user template renders the full Material 3 palette here on every
-    # wallpaper/theme change, so the C++ UI matches Noctalia Settings exactly.
-    palette_file = config.config_home() / "umbriel" / "noctalia-palette.json"
+    # Noctalia's niri_settings user template renders Niri's own full Material 3
+    # palette here; the app does not depend on Umbriel's palette file.
+    palette_file = config.config_home() / "niri" / "noctalia-palette.json"
     if palette_file.exists():
         try:
             decoded = json.loads(palette_file.read_text(encoding="utf-8"))
@@ -199,33 +197,6 @@ def colors_json() -> dict[str, Any]:
                 return _normalize_palette(decoded)
         except Exception:
             pass
-
-    # Older/simple Umbriel palette table, used only before the full template runs.
-    umbriel_file = config.config_home() / "umbriel" / "noctalia.toml"
-    if umbriel_file.exists():
-        try:
-            with umbriel_file.open("rb") as handle:
-                document = tomllib.load(handle)
-            colors = document.get("colors")
-            if isinstance(colors, dict):
-                mapped = dict(PALETTE_DEFAULTS)
-                mapped.update(
-                    {
-                        "surface": colors.get("background", mapped["surface"]),
-                        "on_surface": colors.get("text_primary", mapped["on_surface"]),
-                        "on_surface_variant": colors.get("text_muted", mapped["on_surface_variant"]),
-                        "primary": colors.get("accent_primary", mapped["primary"]),
-                        "secondary": colors.get("accent_secondary", mapped["secondary"]),
-                        "tertiary": colors.get("warning", mapped["tertiary"]),
-                        "error": colors.get("error", mapped["error"]),
-                    }
-                )
-                border = colors.get("border") if isinstance(colors.get("border"), dict) else {}
-                mapped["outline_variant"] = border.get("unfocused", mapped["outline_variant"])
-                return _normalize_palette(mapped)
-        except Exception:
-            pass
-
     return dict(PALETTE_DEFAULTS)
 
 
