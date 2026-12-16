@@ -627,8 +627,10 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
 
   bool pageHasOverrides = false;
   for (const schema::Option& option : m_state.catalog.options) {
-    if (option.page == m_activePage
-        && (m_state.managed.contains(option.path) || m_pending.contains(option.path))) {
+    if (option.page != m_activePage || option.form == "keybind" || option.form == "readonly") {
+      continue;
+    }
+    if (m_state.managed.contains(option.path) || m_pending.contains(option.path)) {
       pageHasOverrides = true;
       break;
     }
@@ -654,7 +656,8 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
                       }
                       m_pendingResetPage = false;
                       for (const schema::Option& option : m_state.catalog.options) {
-                        if (option.page != m_activePage) {
+                        if (option.page != m_activePage || option.form == "keybind"
+                            || option.form == "readonly") {
                           continue;
                         }
                         if (m_state.managed.contains(option.path) || m_pending.contains(option.path)) {
@@ -998,6 +1001,23 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
             .gap = Style::spaceSm * scale,
         }
     );
+    if (option.form == "keybind") {
+      actions->addChild(
+          ui::button(
+              {
+                  .text = "Remove",
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .variant = ButtonVariant::Ghost,
+                  .minHeight = Style::controlHeightSm * scale,
+                  .paddingV = Style::spaceXs * scale,
+                  .paddingH = Style::spaceSm * scale,
+                  .styleRadius = Style::radiusMd,
+                  .styleRadiusScale = scale,
+                  .onClick = [clearValue, path = option.path]() { clearValue(path); },
+              }
+          )
+      );
+    }
     if (overridden) {
       actions->addChild(
           makeStatusBadge(
@@ -1044,7 +1064,8 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
     }
 
     const bool blockLayout = option.kind == schema::Kind::StringArray
-        || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map;
+        || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map
+        || option.form == "keybind";
     if (!blockLayout && control != nullptr) {
       actions->addChild(std::move(control));
     }

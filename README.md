@@ -42,7 +42,7 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Animations | Global on/off and slowdown, per-animation KDL bodies |
 | System | Environment variables and all debug options |
 | Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds read from `config.kdl` (Niri only allows one `binds` block, so edit Nix-managed binds and rebuild) |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`; search, edit the KDL action, or remove a binding (validated with `niri validate` before saving) |
 | Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
 | Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks |
 
@@ -105,5 +105,6 @@ The app writes output blocks, reloads Niri's configuration, and then runs the `n
 ## Notes
 
 - The catalog is pinned to Niri 26.04's configuration schema.
-- Window rules, layer rules, named workspaces and autostart are edited as KDL blocks and checked by `niri validate` before saving. Keybinds are shown read-only from the active config because Niri rejects duplicate `binds` blocks.
+- Window rules, layer rules, named workspaces and autostart are edited as KDL blocks and checked by `niri validate` before saving.
+- Keybinds live in `~/.config/niri/binds.kdl` (seeded from the Nix-rendered default on first activation) because Niri rejects duplicate `binds` blocks; Niri Settings edits and validates that file directly.
 - No network access and no data collection.

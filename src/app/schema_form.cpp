@@ -476,7 +476,7 @@ namespace {
         .fontSize = Style::fontSizeBody * context.scale,
         .controlHeight = Style::controlHeight * context.scale,
         .horizontalPadding = Style::spaceSm * context.scale,
-        .width = 190.0F * context.scale,
+        .width = (context.option.form == "keybind" ? 520.0F : 190.0F) * context.scale,
         .height = Style::controlHeight * context.scale,
         .onSubmit = submit,
         .submitOnFocusLoss = true,

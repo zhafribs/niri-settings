@@ -322,14 +322,25 @@ def display_options(outputs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
     return options, values
 
 
-def active_keybinds(config_path: Path) -> list[tuple[str, str]]:
-    if not config_path.exists():
-        return []
-    try:
-        nodes = kdl.load_with_includes(config_path)
-    except Exception:
-        return []
-    binds: list[tuple[str, str]] = []
+def binds_path(config_path: Path) -> Path:
+    return config_path.parent / "binds.kdl"
+
+
+def active_keybinds(config_path: Path) -> list[tuple[str, str, str]]:
+    path = binds_path(config_path)
+    if path.exists():
+        try:
+            nodes = kdl.parse(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+    else:
+        if not config_path.exists():
+            return []
+        try:
+            nodes = kdl.load_with_includes(config_path)
+        except Exception:
+            return []
+    binds: list[tuple[str, str, str]] = []
     for node in nodes:
         if node.name != "binds":
             continue
@@ -337,9 +348,8 @@ def active_keybinds(config_path: Path) -> list[tuple[str, str]]:
             action = "; ".join(kdl.serialize_node(child, inline=True) for child in chord.children)
             title = chord.props.get("hotkey-overlay-title")
             description = f"{title} · {action}" if isinstance(title, str) and title else action
-            binds.append((chord.name, description))
+            binds.append((chord.name, action, description))
     return binds
-
 
 ACTIVE_RAW_SECTIONS = {
     "spawn-at-startup": ("Autostart", "Active startup commands"),
@@ -433,23 +443,23 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         )
         values[key] = lines
 
-    for index, (chord, description) in enumerate(active_keybinds(config_path)):
+    for index, (chord, action, description) in enumerate(active_keybinds(config_path)):
         key = f"keybind.{index}"
         options.append(
             {
                 "path": key,
                 "type": "string",
                 "has_default": True,
-                "default": "",
+                "default": action,
                 "page": "Keybinds",
                 "section": "Active keybinds",
                 "label": chord,
                 "description": description,
-                "niri_kind": "readonly",
-                "form": "readonly",
+                "niri_kind": "keybind",
+                "form": "keybind",
             }
         )
-        values[key] = ""
+        values[key] = action
 
     outputs = config.query_outputs()
     dis_options, dis_values = display_options(outputs)
@@ -492,9 +502,11 @@ def backend_apply(
     hot_corners = ("off", "top-left", "top-right", "bottom-left", "bottom-right")
     hot_pending = {key: value for key, value in pending.items() if key.startswith(hot_prefix)}
     hot_reset = bool(hot_pending) and all(value is None for value in hot_pending.values())
+    bind_prefix = "keybind."
+    bind_pending = {key: value for key, value in pending.items() if key.startswith(bind_prefix)}
 
     for key, value in pending.items():
-        if key.startswith(hot_prefix):
+        if key.startswith(hot_prefix) or key.startswith(bind_prefix):
             continue
         if key.startswith("raw."):
             raw_key = key[4:]
@@ -589,7 +601,48 @@ def backend_apply(
         for name, value in corners.items():
             merged[hot_prefix + name] = value
 
-    settings_changed = bool(pending) and any(not key.startswith("display.") for key in pending)
+    bind_content: str | None = None
+    if bind_pending:
+        path = binds_path(config_path)
+        if not path.exists():
+            return {
+                "ok": False,
+                "message": f"Keybind file not found: {path}. Rebuild once to seed it before editing keybinds.",
+            }
+        try:
+            bind_nodes = kdl.parse(path.read_text(encoding="utf-8"))
+            binds_node = next((node for node in bind_nodes if node.name == "binds"), None)
+            if binds_node is None:
+                raise ValueError("binds.kdl has no binds block")
+            children = list(binds_node.children)
+            for key, value in sorted(
+                bind_pending.items(),
+                key=lambda item: int(item[0][len(bind_prefix) :]),
+                reverse=True,
+            ):
+                index = int(key[len(bind_prefix) :])
+                if index >= len(children):
+                    continue
+                if value is None:
+                    del children[index]
+                    continue
+                chord = children[index].copy()
+                action_nodes = kdl.parse(f"__action__ {{\n{str(value)}\n}}")
+                if len(action_nodes) != 1 or action_nodes[0].name != "__action__" or not action_nodes[0].children:
+                    raise ValueError(f"Invalid keybind action: {value}")
+                chord.children = action_nodes[0].children
+                children[index] = chord
+            binds_node.children = children
+            bind_content = kdl.serialize_nodes(bind_nodes)
+        except Exception as error:
+            return {"ok": False, "message": f"Invalid keybind KDL: {error}"}
+        ok, error = config.validate_kdl(path, bind_content)
+        if not ok:
+            return {"ok": False, "message": "Niri rejected the keybind change:\n" + error}
+
+    settings_changed = bool(pending) and any(
+        not key.startswith("display.") and not key.startswith(bind_prefix) for key in pending
+    )
     outputs_changed = outputs_dirty
     if settings_changed:
         ok, message = config.apply_managed(managed_path, merged, raw, reload_niri=False)
@@ -599,7 +652,12 @@ def backend_apply(
         ok, message = config.apply_outputs(outputs_path, outputs, reload_niri=False)
         if not ok:
             return {"ok": False, "message": message}
-    if settings_changed or outputs_changed:
+    binds_changed = bind_content is not None
+    if binds_changed:
+        path = binds_path(config_path)
+        config.backup_file(path)
+        config.write_atomic(path, bind_content)
+    if settings_changed or outputs_changed or binds_changed:
         result = config.run_command(["niri", "msg", "action", "load-config-file"])
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "unknown error"
