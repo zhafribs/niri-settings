@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with the same **Noctalia UI 5.8.0** C++ library, layout, palette and controls as [Umbriel Settings](https://github.com/zhafribs/umbriel-settings).
 
-The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. Outputs, autostart and KDL-only sections (window rules, layer rules, named workspaces, keybinds) are included on dedicated pages.
+The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. Displays, active keybinds, autostart and KDL-only sections (window rules, layer rules, named workspaces) are included on dedicated pages.
 
 ## Managed configuration contract
 
@@ -41,9 +41,10 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Gestures | Drag-and-drop edge scroll/workspace switch, hot corners, recent-windows (MRU) |
 | Animations | Global on/off and slowdown, per-animation KDL bodies |
 | System | Environment variables and all debug options |
-| Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` |
+| Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
+| Keybinds | Active keybinds read from `config.kdl` (Niri only allows one `binds` block, so edit Nix-managed binds and rebuild) |
 | Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
-| Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks and `binds` body |
+| Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks |
 
 The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
 
@@ -104,5 +105,5 @@ The app writes output blocks, reloads Niri's configuration, and then runs the `n
 ## Notes
 
 - The catalog is pinned to Niri 26.04's configuration schema.
-- Window rules, layer rules, named workspaces, keybinds and autostart are edited as KDL blocks and checked by `niri validate` before saving.
+- Window rules, layer rules, named workspaces and autostart are edited as KDL blocks and checked by `niri validate` before saving. Keybinds are shown read-only from the active config because Niri rejects duplicate `binds` blocks.
 - No network access and no data collection.

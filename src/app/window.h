@@ -23,10 +23,12 @@ class Node;
 class RenderContext;
 class Renderer;
 class ScrollView;
+class SelectDropdownPopup;
 class ToplevelSurface;
 class WaylandConnection;
 struct KeyboardEvent;
 struct PointerEvent;
+struct wl_output;
 struct wl_surface;
 
 class SettingsWindow {
@@ -77,6 +79,8 @@ private:
   float m_uiScale = 1.0F;
 
   std::unique_ptr<ToplevelSurface> m_surface;
+  std::unique_ptr<SelectDropdownPopup> m_selectPopup;
+  wl_output* m_output = nullptr;
   std::unique_ptr<Node> m_sceneRoot;
   InputDispatcher m_inputDispatcher;
   AnimationManager m_animations;

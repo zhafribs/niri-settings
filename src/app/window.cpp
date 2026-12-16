@@ -16,6 +16,7 @@
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/scroll_view.h"
+#include "ui/controls/select_dropdown_popup.h"
 #include "ui/controls/separator.h"
 #include "ui/palette.h"
 #include "ui/scroll_into_view.h"
@@ -334,6 +335,7 @@ bool SettingsWindow::initialize(
     prepareFrame(needsUpdate, needsLayout);
   });
   m_surface->setScaleChangedCallback([this](float) { requestRebuild(); });
+  m_output = output;
   const ToplevelSurfaceConfig config{
       .width = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::round(desiredWidth))),
       .height = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::round(desiredHeight))),
@@ -347,6 +349,8 @@ bool SettingsWindow::initialize(
     m_surface.reset();
     return false;
   }
+  m_selectPopup = std::make_unique<SelectDropdownPopup>(*m_wayland, *m_renderContext);
+  m_selectPopup->setParent(m_surface->xdgSurface(), m_surface->wlSurface(), m_output);
   m_inputDispatcher.setCursorShapeCallback([this](std::uint32_t serial, std::uint32_t shape) {
     if (m_wayland != nullptr) {
       m_wayland->setCursorShape(serial, shape);
@@ -367,15 +371,28 @@ void SettingsWindow::close() {
 }
 wl_surface* SettingsWindow::wlSurface() const noexcept { return m_surface ? m_surface->wlSurface() : nullptr; }
 bool SettingsWindow::ownsKeyboardSurface(wl_surface* surface) const noexcept {
-  return m_surface != nullptr && surface != nullptr && surface == m_surface->wlSurface();
+  if (m_surface == nullptr || surface == nullptr) {
+    return false;
+  }
+  if (surface == m_surface->wlSurface()) {
+    return true;
+  }
+  return m_selectPopup != nullptr && m_selectPopup->isSelectDropdownOpen()
+      && surface == m_selectPopup->wlSurface();
 }
 void SettingsWindow::destroyWindow() {
   m_inputDispatcher.setSceneRoot(nullptr);
   if (m_surface != nullptr) {
     m_surface->setSceneRoot(nullptr);
-    m_surface.reset();
+  }
+  if (m_selectPopup != nullptr) {
+    m_selectPopup->closeSelectDropdown();
   }
   m_sceneRoot.reset();
+  m_selectPopup.reset();
+  if (m_surface != nullptr) {
+    m_surface.reset();
+  }
   m_background = nullptr;
   m_mainContainer = nullptr;
   m_searchInput = nullptr;
@@ -1007,24 +1024,28 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       );
     }
 
-    schema_form::Context context{
-        .option = option,
-        .value = hasValue ? &current : nullptr,
-        .hasValue = hasValue,
-        .managed = managed,
-        .enabled = m_state.loaded,
-        .scale = scale,
-        .unit = option.unit,
-        .defaultLabel = "Default",
-        .placeholder = option.placeholder,
-        .stage = [stageValue, path = option.path](const nlohmann::json& value) { stageValue(path, value); },
-        .clear = [clearValue, path = option.path]() { clearValue(path); },
-    };
-    auto control = schema_form::buildControl(context);
+    const bool readOnlyOption = option.form == "readonly";
+    std::unique_ptr<Node> control;
+    if (!readOnlyOption) {
+      schema_form::Context context{
+          .option = option,
+          .value = hasValue ? &current : nullptr,
+          .hasValue = hasValue,
+          .managed = managed,
+          .enabled = m_state.loaded,
+          .scale = scale,
+          .unit = option.unit,
+          .defaultLabel = "Default",
+          .placeholder = option.placeholder,
+          .stage = [stageValue, path = option.path](const nlohmann::json& value) { stageValue(path, value); },
+          .clear = [clearValue, path = option.path]() { clearValue(path); },
+      };
+      control = schema_form::buildControl(context);
+    }
 
     const bool blockLayout = option.kind == schema::Kind::StringArray
         || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map;
-    if (!blockLayout) {
+    if (!blockLayout && control != nullptr) {
       actions->addChild(std::move(control));
     }
     if (blockLayout) {
@@ -1196,6 +1217,9 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
 
 void SettingsWindow::buildScene(float width, float height) {
   const float scale = m_uiScale;
+  if (m_selectPopup != nullptr) {
+    m_selectPopup->closeSelectDropdown();
+  }
   m_inputDispatcher.setSceneRoot(nullptr);
   if (m_surface != nullptr) {
     m_surface->setSceneRoot(nullptr);
@@ -1207,6 +1231,9 @@ void SettingsWindow::buildScene(float width, float height) {
   Renderer& renderer = m_surface->renderTarget().renderer();
 
   m_sceneRoot = ui::node({.width = width, .height = height});
+  if (m_selectPopup != nullptr) {
+    m_sceneRoot->setPopupContext(m_selectPopup.get());
+  }
   m_sceneRoot->setAnimationManager(&m_animations);
   m_sceneRoot->setSize(width, height);
   m_sceneRoot->addChild(
@@ -1264,6 +1291,15 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
   if (m_surface == nullptr) {
     return false;
   }
+  if (m_selectPopup != nullptr && m_selectPopup->isSelectDropdownOpen()) {
+    if (m_selectPopup->onPointerEvent(event)) {
+      return true;
+    }
+    if (event.type == PointerEvent::Type::Button && event.pressed) {
+      m_selectPopup->closeSelectDropdown();
+      return true;
+    }
+  }
   const wl_surface* const surface = m_surface->wlSurface();
   const bool onThis = event.surface != nullptr && event.surface == surface;
   switch (event.type) {
@@ -1309,6 +1345,10 @@ bool SettingsWindow::onPointerEvent(const PointerEvent& event) {
 
 void SettingsWindow::onKeyboardEvent(const KeyboardEvent& event) {
   if (m_surface == nullptr) {
+    return;
+  }
+  if (m_selectPopup != nullptr && m_selectPopup->isSelectDropdownOpen()) {
+    m_selectPopup->onKeyboardEvent(event);
     return;
   }
   if (event.pressed && !event.preedit && event.sym == XKB_KEY_Escape) {

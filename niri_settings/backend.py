@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, kdl
 from .schema import SETTINGS, Setting
 
 PAGE_META = [
@@ -21,8 +21,9 @@ PAGE_META = [
     ("Animations", "Animations", "sparkles", "Global animation state, slowdown, per-animation KDL"),
     ("System", "System", "settings", "Environment variables and debug options"),
     ("Displays", "Displays", "device-desktop", "Modes, scaling, rotation, arrangement"),
+    ("Keybinds", "Keybinds", "keyboard", "Active keybinds from the Niri config"),
     ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands"),
-    ("KDL", "Rules & KDL", "window", "Window/layer rules, workspaces and keybind blocks"),
+    ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks"),
 ]
 TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
 
@@ -32,7 +33,6 @@ RAW_OPTIONS = [
     ("KDL", "Window rules", "raw.window-rule", "window-rule blocks", "window-rule"),
     ("KDL", "Layer rules", "raw.layer-rule", "layer-rule blocks", "layer-rule"),
     ("KDL", "Workspaces", "raw.workspace", "named workspace blocks", "workspace"),
-    ("KDL", "Keybinds", "raw.binds-body", "lines inside binds { ... }", "binds-body"),
 ]
 
 
@@ -320,6 +320,25 @@ def display_options(outputs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
     return options, values
 
 
+def active_keybinds(config_path: Path) -> list[tuple[str, str]]:
+    if not config_path.exists():
+        return []
+    try:
+        nodes = kdl.load_with_includes(config_path)
+    except Exception:
+        return []
+    binds: list[tuple[str, str]] = []
+    for node in nodes:
+        if node.name != "binds":
+            continue
+        for chord in node.children:
+            action = "; ".join(kdl.serialize_node(child, inline=True) for child in chord.children)
+            title = chord.props.get("hotkey-overlay-title")
+            description = f"{title} · {action}" if isinstance(title, str) and title else action
+            binds.append((chord.name, description))
+    return binds
+
+
 def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> dict[str, Any]:
     state = config.ConfigState(config_path, managed_path, outputs_path)
     state.load()
@@ -354,6 +373,24 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
             }
         )
         values[key] = lines
+
+    for index, (chord, description) in enumerate(active_keybinds(config_path)):
+        key = f"keybind.{index}"
+        options.append(
+            {
+                "path": key,
+                "type": "string",
+                "has_default": True,
+                "default": "",
+                "page": "Keybinds",
+                "section": "Active keybinds",
+                "label": chord,
+                "description": description,
+                "niri_kind": "readonly",
+                "form": "readonly",
+            }
+        )
+        values[key] = ""
 
     outputs = config.query_outputs()
     dis_options, dis_values = display_options(outputs)
