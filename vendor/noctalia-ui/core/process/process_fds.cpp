@@ -46,17 +46,19 @@ namespace {
     return std::format("rlimit_nofile={}/{}", rlimitValue(limit.rlim_cur), rlimitValue(limit.rlim_max));
   }
 
+  bool startsWith(std::string_view value, std::string_view prefix) { return value.starts_with(prefix); }
+
   std::string bucketTarget(std::string target) {
-    if (target.starts_with("socket:")) {
+    if (startsWith(target, "socket:")) {
       return "socket";
     }
-    if (target.starts_with("pipe:")) {
+    if (startsWith(target, "pipe:")) {
       return "pipe";
     }
-    if (target.starts_with("memfd:") || target.starts_with("/memfd:")) {
+    if (startsWith(target, "memfd:") || startsWith(target, "/memfd:")) {
       return "memfd";
     }
-    if (target.starts_with("anon_inode:")) {
+    if (startsWith(target, "anon_inode:")) {
       return target;
     }
     // Unlinked files (shm pools, dmabuf format tables) carry random names, so each would be its own bucket of one and

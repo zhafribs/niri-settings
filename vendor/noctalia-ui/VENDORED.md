@@ -1,1 +1,1 @@
-Vendored from Noctalia 5.8.0 lib/.
+Vendored from Noctalia 5.6.0 lib/.

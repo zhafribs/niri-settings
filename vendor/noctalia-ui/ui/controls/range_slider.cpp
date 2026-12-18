@@ -6,7 +6,6 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/render_styles.h"
 #include "render/scene/input_area.h"
-#include "render/scene/input_dispatcher.h"
 #include "render/scene/rect_node.h"
 #include "ui/palette.h"
 #include "ui/style.h"
@@ -142,10 +141,6 @@ RangeSlider::RangeSlider() {
   });
   area->setOnFocusLoss([this] {
     m_activeThumb = ActiveThumb::None;
-    applyVisualState();
-    markPaintDirty();
-  });
-  area->setOnKeyboardModalityChange([this] {
     applyVisualState();
     markPaintDirty();
   });
@@ -365,8 +360,7 @@ void RangeSlider::updateFromLocalX(float x) {
 
 void RangeSlider::applyVisualState() {
   const bool hovering = m_inputArea != nullptr && m_inputArea->hovered();
-  // Keys move only the active thumb, so the focus ring marks that thumb alone.
-  const bool focused = m_inputArea != nullptr && m_inputArea->focused() && InputDispatcher::keyboardModality();
+  const bool focused = m_inputArea != nullptr && m_inputArea->focused();
 
   Color trackColor = resolved(ColorRole::OutlineVariant);
   Color fillColor = resolved(ColorRole::Primary);
@@ -379,6 +373,8 @@ void RangeSlider::applyVisualState() {
   if (!m_enabled) {
     trackColor = resolved(ColorRole::OutlineVariant, Style::disabledOutlineAlpha);
     fillColor = resolved(ColorRole::Primary, 0.5F);
+  } else if (focused) {
+    thumbBorder = resolveColorSpec(focusRingColorSpec());
   } else if (hovering) {
     thumbBorder = resolved(ColorRole::Hover);
   }
@@ -388,7 +384,7 @@ void RangeSlider::applyVisualState() {
 
   auto thumbStyle = solidStyle(thumbColor, m_thumbSizePx * 0.5F);
   thumbStyle.border = thumbBorder;
-  thumbStyle.borderWidth = Style::borderWidth;
+  thumbStyle.borderWidth = focused ? Style::focusRingWidth : Style::borderWidth;
   m_lowThumb->setStyle(thumbStyle);
   m_highThumb->setStyle(thumbStyle);
 

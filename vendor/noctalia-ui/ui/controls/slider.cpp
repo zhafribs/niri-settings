@@ -5,7 +5,6 @@
 #include "cursor-shape-v1-client-protocol.h"
 #include "render/core/render_styles.h"
 #include "render/scene/input_area.h"
-#include "render/scene/input_dispatcher.h"
 #include "render/scene/rect_node.h"
 #include "ui/palette.h"
 #include "ui/style.h"
@@ -112,10 +111,6 @@ Slider::Slider() {
     markPaintDirty();
   });
   area->setOnFocusLoss([this] {
-    applyVisualState();
-    markPaintDirty();
-  });
-  area->setOnKeyboardModalityChange([this] {
     applyVisualState();
     markPaintDirty();
   });
@@ -300,7 +295,7 @@ void Slider::updateFromLocalX(float x) {
 void Slider::applyVisualState() {
   const bool hovering = m_inputArea != nullptr && m_inputArea->hovered();
   const bool pressing = m_inputArea != nullptr && m_inputArea->pressed();
-  const bool focused = m_inputArea != nullptr && m_inputArea->focused() && InputDispatcher::keyboardModality();
+  const bool focused = m_inputArea != nullptr && m_inputArea->focused();
 
   Color trackColor = resolved(ColorRole::OutlineVariant);
   Color fillColor = resolved(ColorRole::Primary);

@@ -1,6 +1,6 @@
 # Niri Settings
 
-A standalone settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with the same **Noctalia UI 5.8.0** C++ library, layout, palette and controls as [Umbriel Settings](https://github.com/zhafribs/umbriel-settings).
+A standalone settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with the same **Noctalia UI 5.6.0** C++ library, layout, palette and controls as [Umbriel Settings](https://github.com/zhafribs/umbriel-settings).
 
 The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. Displays, active keybinds, autostart and KDL-only sections (window rules, layer rules, named workspaces) are included on dedicated pages.
 
@@ -90,7 +90,7 @@ CLI options:
 --scale <n>        UI scale, 0.5 through 4.0
 ```
 
-The UI is a C++ executable built against the vendored `vendor/noctalia-ui` (Noctalia 5.8.0) and mirrors Noctalia Settings' header, sidebar, cards, filter row, controls and Material 3 palette (read from `~/.config/niri/noctalia-palette.json`). By default it follows Noctalia's `accessibility.ui_scale`; `--scale` or `NIRI_SETTINGS_SCALE` overrides it. `niri-settings-backend` is an internal Python helper that owns the KDL parser/writer and `niri validate` integration.
+The UI is a C++ executable built against the vendored `vendor/noctalia-ui` (Noctalia 5.6.0) and mirrors Noctalia Settings' header, sidebar, cards, filter row, controls and Material 3 palette (read from `~/.config/niri/noctalia-palette.json`). By default it follows Noctalia's `accessibility.ui_scale`; `--scale` or `NIRI_SETTINGS_SCALE` overrides it. `niri-settings-backend` is an internal Python helper that owns the KDL parser/writer and `niri validate` integration.
 
 ## Displays
 

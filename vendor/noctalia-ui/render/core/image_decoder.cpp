@@ -15,12 +15,11 @@ namespace {
 
 void setImageDecoder(std::unique_ptr<ImageDecoder> decoder) { installedDecoder() = std::move(decoder); }
 
-std::expected<DecodedRasterImage, std::string>
-decodeRasterImage(const std::uint8_t* data, std::size_t size, std::size_t maxPixels) {
+std::expected<DecodedRasterImage, std::string> decodeRasterImage(const std::uint8_t* data, std::size_t size) {
   if (installedDecoder() == nullptr) {
     return std::unexpected(kNoDecoder);
   }
-  return installedDecoder()->decode(data, size, maxPixels);
+  return installedDecoder()->decode(data, size);
 }
 
 std::expected<LoadedImageFile, std::string>

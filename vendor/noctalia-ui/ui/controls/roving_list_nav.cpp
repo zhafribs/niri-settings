@@ -3,7 +3,6 @@
 #include "core/input/key_symbols.h"
 #include "core/input/keybind_matcher.h"
 #include "render/scene/input_area.h"
-#include "render/scene/input_dispatcher.h"
 #include "ui/controls/button.h"
 
 #include <algorithm>
@@ -35,7 +34,6 @@ void RovingListNavController::bindFocusArea(InputArea* area) {
   }
   m_focusArea->setOnFocusGain([this] { onFocusGain(); });
   m_focusArea->setOnFocusLoss([this] { onFocusLoss(); });
-  m_focusArea->setOnKeyboardModalityChange([this] { applyKeyboardHints(); });
   m_focusArea->setOnKeyDown([this](const InputArea::KeyData& key) {
     if (key.pressed) {
       handleKey(key.sym, key.modifiers);
@@ -51,12 +49,7 @@ void RovingListNavController::registerItem(Button* button, std::function<void()>
   m_items.push_back(Item{button, std::move(activate)});
 }
 
-void RovingListNavController::clearItems() {
-  m_items.clear();
-  // A stale keyboard index would outlive the rebuilt item list (the selection
-  // re-sync only fires when the selection changes or focus is re-gained).
-  m_keyboardIndex = 0;
-}
+void RovingListNavController::clearItems() { m_items.clear(); }
 
 void RovingListNavController::notifyExternalSelectionChanged() {
   if (m_focusArea != nullptr && m_focusArea->focused()) {
@@ -181,7 +174,7 @@ void RovingListNavController::syncKeyboardIndexToSelection() {
   }
 
   for (std::size_t i = 0; i < m_items.size(); ++i) {
-    if (isNavigable(m_items[i]) && m_items[i].button->selected()) {
+    if (isNavigable(m_items[i]) && m_items[i].button->variant() == ButtonVariant::TabActive) {
       setKeyboardIndex(i, false);
       return;
     }
@@ -210,7 +203,7 @@ void RovingListNavController::setKeyboardIndex(std::size_t index, bool scrollInt
 }
 
 void RovingListNavController::applyKeyboardHints() {
-  const bool focused = m_focusArea != nullptr && m_focusArea->focused() && InputDispatcher::keyboardModality();
+  const bool focused = m_focusArea != nullptr && m_focusArea->focused();
   for (std::size_t i = 0; i < m_items.size(); ++i) {
     if (m_items[i].button != nullptr) {
       m_items[i].button->setKeyboardFocusHint(focused && i == m_keyboardIndex);

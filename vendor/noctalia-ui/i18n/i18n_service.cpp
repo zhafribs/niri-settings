@@ -46,9 +46,8 @@ namespace i18n {
   } // namespace
 
   Service& Service::instance() {
-    // Background workers can still translate errors during process teardown.
-    static auto* s_instance = new Service;
-    return *s_instance;
+    static Service s_instance;
+    return s_instance;
   }
 
   bool Service::loadCatalog(std::string_view lang, Catalog& out) const {
@@ -77,14 +76,14 @@ namespace i18n {
     const std::string candidate = resolveRequestedLanguage(preferredLang);
     m_requestedLanguage = candidate;
 
-    // English lives only in the fallback catalog; an English UI leaves m_active empty and
-    // lookup() falls through to it.
+    // English fallback is always loaded first so lookup() can fall back to it
+    // even if the active catalog is English itself.
     if (!loadCatalog("en", m_fallback)) {
       kLog.warn("could not load English fallback catalog");
     }
 
     if (candidate.empty() || candidate == "en") {
-      m_active.clear();
+      m_active = m_fallback;
       m_language = "en";
       m_rtl = false;
       kLog.info("language: en");
@@ -105,7 +104,7 @@ namespace i18n {
     }
 
     kLog.warn("no catalog for '{}', falling back to English", candidate);
-    m_active.clear();
+    m_active = m_fallback;
     m_language = "en";
     m_rtl = false;
   }
