@@ -822,9 +822,8 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
                 .glyph = page.glyph,
                 .fontSize = Style::fontSizeCaption * scale,
                 .glyphSize = kPrimaryNavGlyphSize * scale,
-                .selected = selected,
                 .contentAlign = ButtonContentAlign::Start,
-                .variant = ButtonVariant::Tab,
+                .variant = selected ? ButtonVariant::TabActive : ButtonVariant::Tab,
                 .minHeight = Style::controlHeightSm * scale,
                 .paddingV = Style::spaceXs * scale,
                 .paddingH = kPrimaryNavPaddingH * scale,
@@ -840,8 +839,8 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
                       requestRebuild();
                     },
                 .configure =
-                    [](Button& button) {
-                      if (button.label() != nullptr) {
+                    [selected](Button& button) {
+                      if (selected && button.label() != nullptr) {
                         button.label()->setFontWeight(FontWeight::Bold);
                       }
                       button.setTabStop(false);
