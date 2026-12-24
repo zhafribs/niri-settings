@@ -136,7 +136,7 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
     }
   }
 
-  const auto stageAllAnimations = [this, &animationOptions](int durationMs, std::string_view curve) {
+  const auto stageAllAnimations = [this, animationOptions](int durationMs, std::string_view curve) {
     for (const schema::Option* option : animationOptions) {
       m_pending[option->path] = animationBody(durationMs, curve);
     }
@@ -144,7 +144,7 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
     m_noticeError = false;
     requestRebuild();
   };
-  const auto resetAllAnimations = [this, &animationOptions]() {
+  const auto resetAllAnimations = [this, animationOptions]() {
     bool changed = false;
     for (const schema::Option* option : animationOptions) {
       if (isOptionManaged(*option)) {
