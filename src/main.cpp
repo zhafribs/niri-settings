@@ -36,7 +36,7 @@ namespace {
     std::filesystem::path configPath = backend::defaultConfigPath();
     std::filesystem::path managedPath = backend::defaultManagedPath();
     std::filesystem::path outputsPath = backend::defaultOutputsPath();
-    std::string page = "General";
+    std::string page = "Overview";
   };
 
   std::string keyNameLabel(std::string_view name) {
@@ -167,7 +167,7 @@ namespace {
                  "  -c, --config <path>   Niri config.kdl (default ~/.config/niri/config.kdl)\n"
                  "      --managed <path>  Managed niri-settings.kdl\n"
                  "      --outputs <path>  Live outputs.kdl\n"
-                 "      --page <id>       Open General, Input, Layout, Displays, and so on\n\n"
+                 "      --page <id>       Open Overview, General, Displays, and so on\n\n"
                  "Environment:\n"
                  "  NIRI_SETTINGS_SCALE          Default UI scale\n"
                  "  NIRI_SETTINGS_ASSETS_DIR     Override the application asset root\n"

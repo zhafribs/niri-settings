@@ -15,27 +15,27 @@ from . import config, kdl
 from .schema import SETTINGS, Setting
 
 PAGE_META = [
-    ("General", "General", "adjustments", "Compositor, cursor, Xwayland, notifications, switch events"),
-    ("Input", "Input", "keyboard", "Keyboard, pointer devices, touch, tablet, focus, Mod keys"),
-    ("Layout", "Layout", "layout", "Gaps, columns, focus ring, border, shadow, tabs, blur, overview"),
-    ("Gestures", "Gestures", "mouse-2", "Edge scroll, workspace switch, hot corners, recent windows"),
-    ("Animations", "Animations", "sparkles", "Global animation state, slowdown, per-animation KDL"),
-    ("System", "System", "settings", "Environment variables and debug options"),
-    ("Displays", "Displays", "device-desktop", "Modes, scaling, rotation, arrangement"),
-    ("Keybinds", "Keybinds", "keyboard", "Active keybinds from the Niri config"),
-    ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands"),
-    ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks"),
-    ("Backups", "Backups", "history", "Restore or delete timestamped configuration backups"),
+    ("Overview", "Overview", "settings", "Compositor status, configuration locations, connected displays and theme source", ""),
+    ("General", "General", "adjustments", "Compositor, cursor, Xwayland, notifications, switch events", "Session"),
+    ("Input", "Input", "keyboard", "Keyboard, pointer devices, touch, tablet, focus, Mod keys", "Session"),
+    ("Layout", "Layout", "layout", "Gaps, columns, focus ring, border, shadow, tabs, blur, overview", "Session"),
+    ("Gestures", "Gestures", "mouse-2", "Edge scroll, workspace switch, hot corners, recent windows", "Session"),
+    ("Animations", "Animations", "sparkles", "Global animation state, slowdown, per-animation motion", "Session"),
+    ("Displays", "Displays", "device-desktop", "Modes, scaling, rotation, arrangement, startup focus", "Configuration"),
+    ("Keybinds", "Keybinds", "keyboard", "Active keybinds from the Niri config", "Configuration"),
+    ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands", "Configuration"),
+    ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks", "System"),
+    ("System", "System", "settings", "Environment variables and debug options", "System"),
+    ("Backups", "Backups", "history", "Restore or delete timestamped configuration backups", "System"),
 ]
 TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
 
 RAW_OPTIONS = [
-    ("Autostart", "Startup commands", "raw.spawn-at-startup", "spawn-at-startup lines", "spawn-at-startup"),
-    ("Autostart", "Shell startup commands", "raw.spawn-sh-at-startup", "spawn-sh-at-startup lines", "spawn-sh-at-startup"),
-    ("KDL", "Window rules", "raw.window-rule", "window-rule blocks", "window-rule"),
-    ("KDL", "Layer rules", "raw.layer-rule", "layer-rule blocks", "layer-rule"),
-    ("KDL", "Workspaces", "raw.workspace", "named workspace blocks", "workspace"),
+    ("KDL", "Window rules", "raw.window-rule", "Window rules KDL", "window-rule"),
+    ("KDL", "Layer rules", "raw.layer-rule", "Layer rules KDL", "layer-rule"),
+    ("KDL", "Workspaces", "raw.workspace", "Workspace blocks KDL", "workspace"),
 ]
+RAW_RULE_KEYS = ("window-rule", "layer-rule", "workspace")
 
 
 def ui_kind(setting: Setting) -> tuple[str, bool]:
@@ -54,13 +54,17 @@ def ui_kind(setting: Setting) -> tuple[str, bool]:
         return "enum", True
     if kind == "optional_enum":
         return "enum", False
+    if kind == "color":
+        return "color", True
+    if kind == "optional_color":
+        return "color", False
     if kind in ("preset_list", "string_list", "repeated_child"):
         return "string_array", True
     if kind == "float_list":
         return "float_array", True
     if kind == "map":
         return "string_array", False
-    if kind in ("optional_string", "optional_color", "percent", "gradient", "children_raw"):
+    if kind in ("optional_string", "percent", "gradient", "children_raw", "kdl_children"):
         return "string", False
     return "string", True
 
@@ -427,11 +431,12 @@ ACTIVE_RAW_SECTIONS = {
 }
 
 
-def active_raw_entries(config_path: Path) -> list[tuple[str, str, str, str]]:
+def active_raw_entries(config_path: Path, skip: Path | None = None) -> list[tuple[str, str, str, str]]:
     if not config_path.exists():
         return []
     try:
-        nodes = kdl.load_with_includes(config_path)
+        skip_paths = {skip.resolve()} if skip is not None and skip.exists() else None
+        nodes = kdl.load_with_includes(config_path, skip=skip_paths)
     except Exception:
         return []
     entries: list[tuple[str, str, str, str]] = []
@@ -457,6 +462,44 @@ def active_raw_entries(config_path: Path) -> list[tuple[str, str, str, str]]:
     return entries
 
 
+def raw_inherited_rules(config_path: Path, managed_path: Path) -> dict[str, list[dict[str, str]]]:
+    result: dict[str, list[dict[str, str]]] = {key: [] for key in RAW_RULE_KEYS}
+    for node in config.inherited_nodes(config_path, managed_path):
+        if node.name not in result:
+            continue
+        body = kdl.serialize_node(node)
+        if node.name in ("window-rule", "layer-rule"):
+            match = next((child for child in node.children if child.name == "match"), None)
+            if match is not None:
+                label = kdl.serialize_node(match, inline=True)
+            else:
+                label = node.name + " · " + ", ".join(child.name for child in node.children)
+        else:
+            name = str(node.args[0]) if node.args else ""
+            label = f'workspace "{name}"' if name else "workspace"
+        result[node.name].append({"label": label, "body": body})
+    return result
+
+
+def raw_managed_blocks(nodes: list[kdl.Node]) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {key: [] for key in RAW_RULE_KEYS}
+    for node in nodes:
+        if node.name in result:
+            result[node.name].append(kdl.serialize_node(node))
+    return result
+
+
+def niri_version() -> str:
+    try:
+        result = config.run_command(["niri", "--version"], timeout=3)
+    except Exception:
+        return ""
+    if result.returncode != 0:
+        return ""
+    lines = (result.stdout or "").strip().splitlines()
+    return lines[0].strip() if lines else ""
+
+
 def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> dict[str, Any]:
     state = config.ConfigState(config_path, managed_path, outputs_path)
     state.load()
@@ -466,16 +509,19 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
             "title": title,
             "glyph": glyph,
             "description": description,
-            "keywords": f"{title} {page_id} {description}",
+            "group": group,
+            "keywords": f"{title} {page_id} {description} {group}",
         }
-        for page_id, title, glyph, description in PAGE_META
+        for page_id, title, glyph, description, group in PAGE_META
     ]
     options = [option_json(setting) for setting in SETTINGS]
     values: dict[str, Any] = {}
     for setting in SETTINGS:
         values[setting.key] = ui_value(setting, state.effective.get(setting.key, setting.default))
 
-    for index, (page_id, section, label, body) in enumerate(active_raw_entries(config_path)):
+    for index, (page_id, section, label, body) in enumerate(
+        active_raw_entries(config_path, managed_path)
+    ):
         key = f"active.raw.{index}"
         options.append(
             {
@@ -494,11 +540,10 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         values[key] = ""
 
     for page_id, section, key, label, raw_key in RAW_OPTIONS:
-        lines = [line for line in (state.raw_managed.get(raw_key) or "").splitlines()]
         options.append(
             {
                 "path": key,
-                "type": "string_array",
+                "type": "string",
                 "has_default": False,
                 "page": page_id,
                 "section": section,
@@ -506,9 +551,10 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
                 "description": f"Managed {raw_key} KDL",
                 "niri_kind": "raw",
                 "form": "raw",
+                "placeholder": f"{raw_key} {{ ... }}",
             }
         )
-        values[key] = lines
+        values[key] = state.raw_managed.get(raw_key) or ""
 
     for index, (category, chord, action, description) in enumerate(active_keybinds(config_path)):
         key = f"keybind.{index}"
@@ -531,6 +577,9 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         values[key] = action
 
     outputs = config.query_outputs()
+    focus_flags = config.output_focus_flags(outputs_path)
+    for output in outputs:
+        output["focus_at_startup"] = focus_flags.get(output["name"], False)
     dis_options, dis_values = display_options(outputs)
     options.extend(dis_options)
     values.update(dis_values)
@@ -539,6 +588,13 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
     for page_id, section, key, label, raw_key in RAW_OPTIONS:
         if (state.raw_managed.get(raw_key) or "").strip():
             managed.append(key)
+
+    autostart = {
+        "managed": config.startup_lists(state.managed_nodes),
+        "inherited": config.startup_lists(config.inherited_nodes(config_path, managed_path)),
+    }
+    raw_inherited = raw_inherited_rules(config_path, managed_path)
+    raw_blocks = raw_managed_blocks(state.managed_nodes)
 
     return {
         "pages": pages,
@@ -549,6 +605,12 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         "config_path": str(config_path),
         "managed_path": str(managed_path),
         "outputs_path": str(outputs_path),
+        "niri_version": niri_version(),
+        "managed_exists": managed_path.exists(),
+        "managed_included": state.managed_included,
+        "raw_blocks": raw_blocks,
+        "raw_inherited": raw_inherited,
+        "autostart": autostart,
         "colors": colors_json(),
         "ui_scale": noctalia_ui_scale(),
     }
@@ -563,6 +625,9 @@ def backend_apply(
     merged = copy.deepcopy(state.managed)
     raw = dict(state.raw_managed)
     outputs = config.query_outputs()
+    focus_flags = config.output_focus_flags(outputs_path)
+    for output in outputs:
+        output["focus_at_startup"] = focus_flags.get(output["name"], False)
     outputs_dirty = False
     by_key = {setting.key: setting for setting in SETTINGS}
     pending = payload.get("values")
@@ -581,7 +646,7 @@ def backend_apply(
     }
 
     for key, value in pending.items():
-        if key.startswith(hot_prefix) or key.startswith(bind_prefix):
+        if key == "autostart" or key.startswith(hot_prefix) or key.startswith(bind_prefix):
             continue
         if key.startswith("raw."):
             raw_key = key[4:]
@@ -675,6 +740,20 @@ def backend_apply(
         merged[hot_prefix + "off"] = off
         for name, value in corners.items():
             merged[hot_prefix + name] = value
+
+    if "autostart" in pending:
+        autostart = pending.get("autostart")
+        if autostart is None:
+            autostart = {"command": [], "shell": []}
+        if not isinstance(autostart, dict):
+            return {"ok": False, "message": "Invalid autostart payload."}
+        sections, error = config.build_startup_sections(
+            autostart.get("command", []), autostart.get("shell", [])
+        )
+        if error:
+            return {"ok": False, "message": error}
+        raw["spawn-at-startup"] = sections["spawn-at-startup"]
+        raw["spawn-sh-at-startup"] = sections["spawn-sh-at-startup"]
 
     bind_content: str | None = None
     if bind_pending or bind_new is not None:

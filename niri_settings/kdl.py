@@ -323,11 +323,15 @@ def _expand_path(raw: str, base_dir: Path) -> Path:
     return path
 
 
-def load_with_includes(path: Path, _seen: set[Path] | None = None) -> list[Node]:
+def load_with_includes(
+    path: Path, _seen: set[Path] | None = None, skip: set[Path] | None = None
+) -> list[Node]:
     seen = set() if _seen is None else set(_seen)
     lexical = path
     key = lexical.absolute()
     if key in seen:
+        return []
+    if skip is not None and key in skip:
         return []
     seen.add(key)
     text = path.read_text(encoding="utf-8")
@@ -341,7 +345,7 @@ def load_with_includes(path: Path, _seen: set[Path] | None = None) -> list[Node]
                 if optional:
                     continue
                 raise FileNotFoundError(f"include not found: {include_path}")
-            out.extend(load_with_includes(include_path, seen))
+            out.extend(load_with_includes(include_path, seen, skip))
             continue
         out.append(node)
     return out

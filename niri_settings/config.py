@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -244,6 +245,7 @@ class ConfigState:
     effective: dict[str, Any] = field(default_factory=dict)
     managed: dict[str, Any] = field(default_factory=dict)
     raw_managed: dict[str, str] = field(default_factory=dict)
+    managed_nodes: list[kdl.Node] = field(default_factory=list)
     warning: str = ""
     managed_included: bool = False
 
@@ -275,6 +277,7 @@ class ConfigState:
             except Exception as error:  # noqa: BLE001
                 self.warning = f"Could not parse {self.managed_path}: {error}"
                 managed_nodes = []
+        self.managed_nodes = managed_nodes
 
         schema_nodes: list[kdl.Node] = []
         raw_lines: dict[str, list[str]] = {key: [] for key in self.raw_managed}
@@ -619,6 +622,62 @@ def write_atomic(path: Path, content: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def inherited_nodes(config_path: Path, managed_path: Path) -> list[kdl.Node]:
+    """Parse the base config with includes, skipping the managed fragment."""
+    if not config_path.exists():
+        return []
+    try:
+        skip = {managed_path.resolve()} if managed_path.exists() else None
+        return kdl.load_with_includes(config_path, skip=skip)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def startup_lists(nodes: list[kdl.Node]) -> dict[str, list[str]]:
+    command: list[str] = []
+    shell: list[str] = []
+    for node in nodes:
+        if node.name == "spawn-at-startup":
+            args = [str(arg) for arg in node.args if arg is not None]
+            if args:
+                command.append(shlex.join(args))
+        elif node.name == "spawn-sh-at-startup":
+            if node.args and node.args[0] is not None:
+                text = str(node.args[0]).strip()
+                if text:
+                    shell.append(text)
+    return {"command": command, "shell": shell}
+
+
+def build_startup_sections(
+    commands: Any, shells: Any
+) -> tuple[dict[str, str], str | None]:
+    if not isinstance(commands, list) or not isinstance(shells, list):
+        return {}, "Autostart expects command and shell lists."
+    command_lines: list[str] = []
+    for item in commands:
+        text = str(item).strip()
+        if not text:
+            continue
+        try:
+            args = shlex.split(text)
+        except ValueError as error:
+            return {}, f"Invalid startup command: {error}"
+        if not args:
+            continue
+        command_lines.append(kdl.serialize_node(kdl.Node("spawn-at-startup", args)))
+    shell_lines: list[str] = []
+    for item in shells:
+        text = str(item).strip()
+        if not text:
+            continue
+        shell_lines.append(kdl.serialize_node(kdl.Node("spawn-sh-at-startup", [text])))
+    return {
+        "spawn-at-startup": "\n".join(command_lines),
+        "spawn-sh-at-startup": "\n".join(shell_lines),
+    }, None
+
+
 def apply_managed(
     managed_path: Path,
     values: dict[str, Any],
@@ -680,6 +739,22 @@ def apply_outputs(
         if result.returncode != 0:
             message = "Saved outputs (reload failed: " + ((result.stderr or result.stdout).strip() or "unknown error") + ")"
     return True, message
+
+
+def output_focus_flags(path: Path) -> dict[str, bool]:
+    if not path.exists():
+        return {}
+    try:
+        nodes = kdl.parse(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    flags: dict[str, bool] = {}
+    for node in nodes:
+        if node.name != "output" or not node.args:
+            continue
+        name = str(node.args[0])
+        flags[name] = any(child.name == "focus-at-startup" for child in node.children)
+    return flags
 
 
 def query_outputs() -> list[dict[str, Any]]:

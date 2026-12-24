@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -44,7 +45,7 @@ public:
 
   bool initialize(
       WaylandConnection& wayland, RenderContext& renderContext, float uiScale,
-      backend::State state, app::AssetPaths assets, std::string initialPage = "General"
+      backend::State state, app::AssetPaths assets, std::string initialPage = "Overview"
   );
 
   void close();
@@ -80,9 +81,32 @@ private:
   void clearDraft();
   [[nodiscard]] bool hasPendingChanges() const noexcept { return !m_pending.empty(); }
   [[nodiscard]] const backend::Page* findPage(std::string_view id) const;
+  [[nodiscard]] const schema::Option* findOption(std::string_view path) const;
   [[nodiscard]] bool optionMatchesSearch(const schema::Option& option) const;
+  [[nodiscard]] std::pair<nlohmann::json, bool> resolveOptionValue(const schema::Option& option) const;
+  [[nodiscard]] bool isOptionManaged(const schema::Option& option) const;
+  void stageOptionValue(std::string_view path, const nlohmann::json& value);
+  void clearOptionValue(std::string_view path);
+  [[nodiscard]] bool pageMatchesSearch(const backend::Page& page) const;
+  [[nodiscard]] bool isContentSearchPage(std::string_view pageId) const;
+  [[nodiscard]] bool pageSupportsAdvancedFilter() const;
+  [[nodiscard]] bool pageSupportsOverriddenFilter() const;
+  [[nodiscard]] bool pageSupportsReset() const;
+  [[nodiscard]] std::string resetPageLabel() const;
+  void resetCurrentPage();
+  void ensureExpandedDefault(std::string_view pageId, std::string_view firstSection);
   [[nodiscard]] std::unique_ptr<Node> buildReviewPage(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildBackupsPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildOverviewPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildAutostartPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildRulesPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildGesturesPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildAnimationsPage(float scale);
+  void addOptionRowForPage(Flex& parent, const schema::Option& option, float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildSchemaPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildSearchPage(float scale);
 
   std::unique_ptr<Flex> buildHeader(Renderer& renderer, float scale);
   std::unique_ptr<Flex> buildFilterRow(float scale);
@@ -112,12 +136,24 @@ private:
   std::unordered_map<std::string, nlohmann::json> m_pending;
   std::unordered_map<std::string, std::unordered_set<std::string>> m_expandedSections;
   std::unordered_set<std::string> m_seededPages;
+  Flex* m_pagePillRow = nullptr;
   std::string m_activePage;
   std::string m_searchQuery;
   std::string m_newKeyChord;
   std::string m_newKeyAction;
+  std::string m_selectedOutput;
+  std::string m_keybindEditPath;
+  std::string m_keybindDraftChord;
+  std::string m_keybindDraftAction;
+  std::string m_rulesTab = "window-rule";
+  bool m_ruleEditorOpen = false;
+  bool m_ruleEditorNew = false;
+  std::optional<std::size_t> m_ruleEditIndex;
+  std::string m_ruleDraftText;
+  std::string m_ruleError;
+  std::string m_autostartError;
   std::size_t m_searchCaret = 0;
-  bool m_showAdvanced = true;
+  bool m_showAdvanced = false;
   bool m_showOverriddenOnly = false;
   bool m_pendingResetPage = false;
   bool m_restoreSearchCaret = false;

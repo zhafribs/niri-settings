@@ -48,7 +48,18 @@ namespace backend {
     std::string title;
     std::string glyph;
     std::string description;
+    std::string group;
     std::string keywords;
+  };
+
+  struct RawRuleEntry {
+    std::string label;
+    std::string body;
+  };
+
+  struct AutostartState {
+    std::vector<std::string> command;
+    std::vector<std::string> shell;
   };
 
   struct State {
@@ -62,6 +73,13 @@ namespace backend {
     std::filesystem::path configPath;
     std::filesystem::path managedPath;
     std::filesystem::path outputsPath;
+    std::string niriVersion;
+    bool managedExists = false;
+    bool managedIncluded = false;
+    std::unordered_map<std::string, std::vector<std::string>> rawBlocks;
+    std::unordered_map<std::string, std::vector<RawRuleEntry>> rawInherited;
+    AutostartState autostartManaged;
+    AutostartState autostartInherited;
     Colors colors;
     float uiScale = 1.0F;
   };

@@ -416,3 +416,172 @@ arg("System", "Debug", "debug.render-drm-device", "Render DRM device", "optional
 add("System", "Debug", "debug.ignore-drm-device", "Ignored DRM devices", "string_list", [],
     form="repeated_child", child_name="ignore-drm-device",
     description="Comma-separated paths; each becomes an ignore-drm-device node.")
+
+
+# Human-friendly descriptions for settings that only had a label. Keeping them
+# here avoids repeating long strings in the catalog declarations above.
+_DESCRIPTIONS: dict[str, str] = {
+    "config-notification.disable-failed": "Suppress the notification shown when the configuration fails to load.",
+    "cursor.xcursor-theme": "XCursor theme name used by Niri and Xwayland clients.",
+    "cursor.xcursor-size": "XCursor size in pixels.",
+    "cursor.hide-when-typing": "Hide the pointer while typing.",
+    "cursor.hide-after-inactive-ms": "Hide the pointer after this many milliseconds without movement; leave unset to disable.",
+    "xwayland-satellite.enabled": "Launch Xwayland Satellite automatically to run X11 applications.",
+    "xwayland-satellite.path": "Path or command name of the Xwayland Satellite executable.",
+    "switch-events.lid-open": "KDL actions to run when the laptop lid opens.",
+    "switch-events.lid-close": "KDL actions to run when the laptop lid closes.",
+    "switch-events.tablet-mode-on": "KDL actions to run when tablet mode is entered.",
+    "switch-events.tablet-mode-off": "KDL actions to run when tablet mode is exited.",
+    "input.keyboard.xkb.layout": "XKB keyboard layout, such as us or gb.",
+    "input.keyboard.xkb.variant": "XKB layout variant, when the selected layout defines one.",
+    "input.keyboard.xkb.options": "Comma-separated XKB options, such as grp:win_space_toggle,ctrl:nocaps.",
+    "input.keyboard.xkb.file": "Path to a custom XKB keymap file; overrides the layout settings.",
+    "input.keyboard.repeat-delay": "Delay before a held key starts repeating.",
+    "input.keyboard.repeat-rate": "Key repeat rate in keys per second.",
+    "input.keyboard.track-layout": "Track the active keyboard layout globally or per window.",
+    "input.keyboard.numlock": "Enable NumLock when Niri starts.",
+    "input.touchpad.tap": "Tap the touchpad to click.",
+    "input.touchpad.dwt": "Disable the touchpad while typing.",
+    "input.touchpad.dwtp": "Disable the touchpad while typing on a trackpoint.",
+    "input.touchpad.drag": "Enable tap-and-drag.",
+    "input.touchpad.drag-lock": "Keep dragging after a tap-and-drag gesture.",
+    "input.touchpad.click-method": "Click method: clickfinger or button-areas.",
+    "input.touchpad.tap-button-map": "Button mapping for two- and three-finger taps.",
+    "input.touchpad.disabled-on-external-mouse": "Disable the touchpad while an external mouse is connected.",
+    "input.touchpad.scroll-factor.base": "Uniform scroll speed multiplier; leave unset to use the default.",
+    "input.touchpad.scroll-factor.horizontal": "Horizontal scroll speed multiplier; leave unset to inherit the uniform value.",
+    "input.touchpad.scroll-factor.vertical": "Vertical scroll speed multiplier; leave unset to inherit the uniform value.",
+    "input.mouse.scroll-factor.base": "Uniform scroll speed multiplier; leave unset to use the default.",
+    "input.mouse.scroll-factor.horizontal": "Horizontal scroll speed multiplier; leave unset to inherit the uniform value.",
+    "input.mouse.scroll-factor.vertical": "Vertical scroll speed multiplier; leave unset to inherit the uniform value.",
+    "input.tablet.calibration-matrix": "Nine-value calibration matrix as space-separated numbers.",
+    "input.tablet.map-to-output": "Map tablet input to a specific output connector.",
+    "input.tablet.map-to-focused-output": "Map tablet input to the currently focused output.",
+    "input.tablet.left-handed": "Swap pen buttons for left-handed use.",
+    "input.touch.calibration-matrix": "Nine-value calibration matrix as space-separated numbers.",
+    "input.touch.map-to-output": "Map touch input to a specific output connector.",
+    "input.disable-power-key-handling": "Let logind handle the power key instead of Niri.",
+    "input.workspace-auto-back-and-forth": "Return to the previous workspace when switching back.",
+    "input.warp-mouse-to-focus.mode": "Warp the pointer to focused windows: center-xy or center-xy-always.",
+    "input.focus-follows-mouse.max-scroll-amount": "Maximum view scroll when focusing a partially visible window, e.g. 30%.",
+    "input.mod-key": "Physical modifier used for Mod in keybinds.",
+    "input.mod-key-nested": "Mod key used when Niri runs nested inside another compositor.",
+    "layout.gaps": "Space between tiled windows in logical pixels.",
+    "layout.center-focused-column": "When to center the focused column: never, always, or on-overflow.",
+    "layout.always-center-single-column": "Center a single column even when it fits fully on screen.",
+    "layout.empty-workspace-above-first": "Keep an empty workspace above the first occupied one.",
+    "layout.default-column-display": "How new columns are displayed: normal or tabbed.",
+    "layout.preset-column-widths": "Width presets offered while resizing columns, e.g. proportion 0.5 or fixed 1920.",
+    "layout.preset-window-heights": "Height presets offered while resizing windows.",
+    "layout.default-column-width": "Initial width for new columns; leave empty to let the window decide.",
+    "layout.background-color": "Background color behind windows and workspaces.",
+    "layout.struts.left": "Reserve space on the left edge for panels or bars.",
+    "layout.struts.right": "Reserve space on the right edge for panels or bars.",
+    "layout.struts.top": "Reserve space on the top edge for panels or bars.",
+    "layout.struts.bottom": "Reserve space on the bottom edge for panels or bars.",
+    "layout.shadow.enabled": "Draw shadows around windows.",
+    "layout.shadow.draw-behind-window": "Also draw shadows behind fully opaque windows.",
+    "layout.shadow.softness": "Blur softness radius of the window shadow in logical pixels.",
+    "layout.shadow.spread": "Expand or shrink the window shadow by this many pixels.",
+    "layout.shadow.offset.x": "Horizontal window shadow offset in logical pixels.",
+    "layout.shadow.offset.y": "Vertical window shadow offset in logical pixels.",
+    "layout.shadow.color": "Color of the window shadow.",
+    "layout.shadow.inactive-color": "Optional shadow color for unfocused windows.",
+    "layout.tab-indicator.hide-when-single-tab": "Hide the tab indicator when only one tab is open.",
+    "layout.tab-indicator.place-within-column": "Place the indicator inside the column instead of above windows.",
+    "layout.tab-indicator.gap": "Gap between the tab indicator and windows.",
+    "layout.tab-indicator.width": "Thickness of the tab indicator in logical pixels.",
+    "layout.tab-indicator.length.total-proportion": "Fraction of the column width covered by the tab indicator.",
+    "layout.tab-indicator.position": "Edge of the column where the tab indicator sits.",
+    "layout.tab-indicator.gaps-between-tabs": "Space between per-tab indicator segments.",
+    "layout.tab-indicator.corner-radius": "Corner radius of the tab indicator.",
+    "layout.tab-indicator.active-color": "Tab indicator color for the focused window.",
+    "layout.tab-indicator.inactive-color": "Tab indicator color for unfocused windows.",
+    "layout.tab-indicator.urgent-color": "Tab indicator color for urgent windows.",
+    "layout.insert-hint.color": "Color of the insertion hint shown where a new window will open.",
+    "layout.insert-hint.gradient": "Optional KDL gradient for the insertion hint.",
+    "blur.enabled": "Enable background blur behind windows and layer surfaces.",
+    "blur.passes": "Number of blur passes; higher values are smoother but slower.",
+    "blur.offset": "Blur sample spread in logical pixels.",
+    "blur.noise": "Amount of noise added to blurred regions.",
+    "blur.saturation": "Saturation multiplier for blurred regions.",
+    "overview.zoom": "Zoom factor for workspace previews in the overview.",
+    "overview.backdrop-color": "Color behind the overview workspace grid.",
+    "overview.workspace-shadow.enabled": "Draw shadows behind workspace previews in the overview.",
+    "overview.workspace-shadow.offset.x": "Horizontal overview workspace shadow offset.",
+    "overview.workspace-shadow.offset.y": "Vertical overview workspace shadow offset.",
+    "overview.workspace-shadow.softness": "Overview workspace shadow softness radius.",
+    "overview.workspace-shadow.spread": "Expand or shrink the overview workspace shadow.",
+    "overview.workspace-shadow.color": "Overview workspace shadow color.",
+    "gestures.dnd-edge-view-scroll.trigger-width": "Distance from the view edge that starts edge scrolling.",
+    "gestures.dnd-edge-view-scroll.delay-ms": "Delay before drag-and-drop edge scrolling begins.",
+    "gestures.dnd-edge-view-scroll.max-speed": "Maximum drag-and-drop edge scroll speed in pixels per second.",
+    "gestures.dnd-edge-workspace-switch.trigger-height": "Distance from the workspace edge that starts switching.",
+    "gestures.dnd-edge-workspace-switch.delay-ms": "Delay before drag-and-drop edge workspace switching begins.",
+    "gestures.dnd-edge-workspace-switch.max-speed": "Maximum drag-and-drop edge workspace switch speed in pixels per second.",
+    "recent-windows.enabled": "Enable the recent-windows (MRU) overlay.",
+    "recent-windows.debounce-ms": "Ignore rapid focus changes within this time window.",
+    "recent-windows.open-delay-ms": "Delay before opening the recent-windows overlay.",
+    "recent-windows.highlight.active-color": "Highlight color for the focused window.",
+    "recent-windows.highlight.urgent-color": "Highlight color for urgent windows.",
+    "recent-windows.highlight.padding": "Padding around the highlighted window.",
+    "recent-windows.highlight.corner-radius": "Corner radius of the window highlight.",
+    "recent-windows.previews.max-height": "Maximum preview height in logical pixels.",
+    "recent-windows.previews.max-scale": "Maximum preview scale relative to the window.",
+    "animations.enabled": "Enable compositor animations.",
+    "animations.slowdown": "Animation speed multiplier; 1.0 is normal and 0.5 is twice as fast.",
+    "debug.preview-render": "Preview render source: screencast or screen-capture.",
+    "debug.render-drm-device": "Force rendering on a specific DRM device path.",
+}
+
+_DEVICE_SUFFIX_DESCRIPTIONS: dict[str, str] = {
+    "off": "Disable this input device.",
+    "natural-scroll": "Reverse the scroll direction.",
+    "accel-speed": "Pointer acceleration speed from -1 to 1.",
+    "accel-profile": "Acceleration profile: adaptive, flat, or a custom curve.",
+    "scroll-method": "Scroll method used by this device.",
+    "scroll-button": "Mouse button number used for on-button-down scrolling.",
+    "scroll-button-lock": "Keep scroll-button mode active until pressed again.",
+    "left-handed": "Swap left and right buttons.",
+    "middle-emulation": "Emit a middle click when both buttons are pressed.",
+}
+
+_PROPERTY_SUFFIX_DESCRIPTIONS: dict[str, str] = {
+    "enabled": "Show this visual indicator.",
+    "width": "Thickness of this visual indicator in logical pixels.",
+    "active-color": "Color used while the window or group is focused.",
+    "inactive-color": "Color used while the window is unfocused.",
+    "urgent-color": "Color used when the window is urgent.",
+    "active-gradient": "Optional KDL gradient for the focused state, e.g. from=\"#80c8ff\" to=\"#c7ff7f\" angle=45.",
+    "inactive-gradient": "Optional KDL gradient for the unfocused state.",
+    "urgent-gradient": "Optional KDL gradient for the urgent state.",
+}
+
+
+def _apply_descriptions() -> None:
+    for setting in SETTINGS:
+        if setting.description:
+            continue
+        if setting.key in _DESCRIPTIONS:
+            setting.description = _DESCRIPTIONS[setting.key]
+            continue
+        if setting.key.startswith("animations."):
+            setting.description = f"Timing and curve KDL for the {setting.label} animation (duration-ms, curve, or spring)."
+            continue
+        if setting.key.startswith("debug."):
+            setting.description = f"Enable the Niri diagnostic option {setting.key[6:]}."
+            continue
+        if setting.page == "Input":
+            suffix = setting.key.rsplit(".", 1)[-1]
+            if suffix in _DEVICE_SUFFIX_DESCRIPTIONS:
+                setting.description = _DEVICE_SUFFIX_DESCRIPTIONS[suffix]
+                continue
+        if setting.page == "Layout":
+            suffix = setting.key.rsplit(".", 1)[-1]
+            if suffix in _PROPERTY_SUFFIX_DESCRIPTIONS:
+                setting.description = _PROPERTY_SUFFIX_DESCRIPTIONS[suffix]
+                continue
+        setting.description = f"Configure {setting.label.lower()}."
+
+
+_apply_descriptions()

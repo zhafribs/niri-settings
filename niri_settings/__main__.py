@@ -177,6 +177,12 @@ binds {
             assert link_path.is_symlink()
             assert real_target.read_text(encoding="utf-8") == "new\n"
 
+            outputs_path.write_text(
+                'output "DP-1" {\n    scale 1.0\n    focus-at-startup\n}\n', encoding="utf-8"
+            )
+            assert config.output_focus_flags(outputs_path) == {"DP-1": True}
+            outputs_path.write_text(outputs_original, encoding="utf-8")
+
             from . import backend, trial
 
             rejected = backend.backend_trial_apply(
@@ -204,6 +210,70 @@ binds {
             assert trial.keep(token["id"], config_path) is not None
             outcome = trial.outcome(token["id"])
             assert outcome["ended"] and outcome["kept"] and not outcome["restored"]
+
+            fake_niri = empty_bin / "niri"
+            fake_niri.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then echo "niri 26.04 (test)"; exit 0; fi\n'
+                'if [ "$1" = "validate" ]; then exit 0; fi\n'
+                'if [ "$1" = "msg" ] && [ "$2" = "--json" ]; then echo "{}"; exit 0; fi\n'
+                'if [ "$1" = "msg" ] && [ "$2" = "action" ]; then exit 0; fi\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_niri.chmod(0o755)
+            config_path.write_text(
+                'include "niri-settings.kdl" optional=true\n'
+                "window-rule {\n    match app-id=\"firefox\"\n    opacity 0.95\n}\n"
+                "spawn-at-startup \"kitty\"\n",
+                encoding="utf-8",
+            )
+            managed_path.write_text("layout {\n    gaps 8\n}\n", encoding="utf-8")
+            binds_path = config_dir / "binds.kdl"
+            binds_path.write_text(
+                'binds {\n    // #"Apps"\n    Mod+T { spawn "kitty"; }\n}\n', encoding="utf-8"
+            )
+            applied = backend.backend_apply(
+                config_path,
+                managed_path,
+                outputs_path,
+                {
+                    "values": {
+                        "layout.gaps": 12,
+                        "raw.window-rule": "window-rule {\n    match app-id=\"kitty\"\n}",
+                        "autostart": {
+                            "command": ["rustdesk --tray"],
+                            "shell": ["echo hi"],
+                        },
+                        "keybind.new": {"chord": "Mod+B", "action": 'spawn "firefox"'},
+                    }
+                },
+            )
+            assert applied["ok"], applied
+            written_managed = managed_path.read_text(encoding="utf-8")
+            assert "gaps 12" in written_managed
+            assert 'spawn-at-startup "rustdesk" "--tray"' in written_managed
+            assert 'spawn-sh-at-startup "echo hi"' in written_managed
+            assert 'match app-id="kitty"' in written_managed
+            assert 'Mod+B' in binds_path.read_text(encoding="utf-8")
+
+            state = backend.backend_state(config_path, managed_path, outputs_path)
+            assert state["pages"][0]["id"] == "Overview"
+            assert any(page["group"] == "Session" for page in state["pages"])
+            assert state["niri_version"] == "niri 26.04 (test)"
+            assert state["managed_exists"] is True
+            assert state["autostart"]["managed"]["command"] == ["rustdesk --tray"]
+            assert state["autostart"]["managed"]["shell"] == ["echo hi"]
+            assert state["autostart"]["inherited"]["command"] == ["kitty"]
+            assert len(state["raw_blocks"]["window-rule"]) == 1
+            assert state["raw_inherited"]["window-rule"][0]["label"].endswith('app-id="firefox"')
+            rejected_auto = backend.backend_apply(
+                config_path,
+                managed_path,
+                outputs_path,
+                {"values": {"autostart": {"command": ["'"], "shell": []}}},
+            )
+            assert not rejected_auto["ok"]
         finally:
             if old_state is None:
                 os.environ.pop("XDG_STATE_HOME", None)

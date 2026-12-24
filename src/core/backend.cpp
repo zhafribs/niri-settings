@@ -147,9 +147,60 @@ namespace backend {
           page.title = item.value("title", "");
           page.glyph = item.value("glyph", "settings");
           page.description = item.value("description", "");
+          page.group = item.value("group", "");
           page.keywords = item.value("keywords", "");
           state.pages.push_back(std::move(page));
         }
+      }
+      const auto parseStringList = [](const nlohmann::json& node) {
+        std::vector<std::string> items;
+        if (node.is_array()) {
+          for (const auto& entry : node) {
+            if (entry.is_string()) {
+              items.push_back(entry.get<std::string>());
+            }
+          }
+        }
+        return items;
+      };
+      const auto parseAutostart = [&parseStringList](const nlohmann::json& node) {
+        AutostartState result;
+        if (!node.is_object()) {
+          return result;
+        }
+        result.command = parseStringList(node.value("command", nlohmann::json::array()));
+        result.shell = parseStringList(node.value("shell", nlohmann::json::array()));
+        return result;
+      };
+      state.niriVersion = document.value("niri_version", "");
+      state.managedExists = document.value("managed_exists", false);
+      state.managedIncluded = document.value("managed_included", false);
+      if (const auto found = document.find("raw_blocks"); found != document.end() && found->is_object()) {
+        for (const auto& [key, value] : found->items()) {
+          state.rawBlocks[key] = parseStringList(value);
+        }
+      }
+      if (const auto found = document.find("raw_inherited");
+          found != document.end() && found->is_object()) {
+        for (const auto& [key, value] : found->items()) {
+          std::vector<RawRuleEntry> entries;
+          if (value.is_array()) {
+            for (const auto& item : value) {
+              if (!item.is_object()) {
+                continue;
+              }
+              entries.push_back(RawRuleEntry{
+                  .label = item.value("label", ""),
+                  .body = item.value("body", ""),
+              });
+            }
+          }
+          state.rawInherited[key] = std::move(entries);
+        }
+      }
+      if (const auto found = document.find("autostart"); found != document.end() && found->is_object()) {
+        state.autostartManaged = parseAutostart(found->value("managed", nlohmann::json::object()));
+        state.autostartInherited = parseAutostart(found->value("inherited", nlohmann::json::object()));
       }
       nlohmann::json schemaDocument = nlohmann::json::object();
       schemaDocument["options"] = document.value("options", nlohmann::json::array());

@@ -1,6 +1,7 @@
 #include "app/schema_form.h"
 
 #include "ui/builders.h"
+#include "ui/controls/box.h"
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/list_drag.h"
@@ -9,6 +10,7 @@
 #include "ui/controls/slider.h"
 #include "ui/palette.h"
 #include "ui/style.h"
+#include "render/core/color.h"
 
 #include <algorithm>
 #include <charconv>
@@ -309,10 +311,13 @@ namespace {
 
   std::unique_ptr<Node> buildFloatScalar(const schema_form::Context& context) {
     const double minimum = context.option.min.value_or(0.0);
-    const double maximum = context.option.max.value_or(1.0);
+    const double current = floatValue(context);
+    double maximum = context.option.max.value_or(std::max(10.0, std::abs(current) * 2.0));
+    if (maximum < current) {
+      maximum = current;
+    }
     const double range = std::max(0.0, maximum - minimum);
     const double step = range <= 2.0 ? 0.01 : range <= 20.0 ? 0.1 : 1.0;
-    const double current = floatValue(context);
     const float scale = context.scale;
 
     auto wrap = ui::row({
@@ -464,11 +469,27 @@ namespace {
         };
     const bool accelProfile =
         !context.option.values.empty() && context.option.format == "accel_profile";
+    const bool multiline = context.option.form == "children_raw" || context.option.niriKind == "kdl_children";
     std::string placeholder = context.placeholder;
     if (placeholder.empty()) {
       placeholder = context.option.hasDefault ? std::string{}
           : accelProfile                     ? std::string("flat, adaptive, or custom curve")
                                              : context.defaultLabel;
+    }
+    if (multiline) {
+      return ui::input({
+          .value = current,
+          .placeholder = placeholder.empty() ? "KDL children, e.g. duration-ms 150; curve \"ease-out-expo\"" : placeholder,
+          .fontSize = Style::fontSizeBody * context.scale,
+          .controlHeight = 92.0F * context.scale,
+          .horizontalPadding = Style::spaceSm * context.scale,
+          .width = 520.0F * context.scale,
+          .height = 92.0F * context.scale,
+          .flexGrow = 1.0F,
+          .onSubmit = submit,
+          .submitOnFocusLoss = true,
+          .configure = [](Input& input) { input.setMultiline(true); },
+      });
     }
     return ui::input({
         .value = current,
@@ -481,6 +502,62 @@ namespace {
         .onSubmit = submit,
         .submitOnFocusLoss = true,
     });
+  }
+
+  std::unique_ptr<Node> buildColor(const schema_form::Context& context) {
+    const std::string current = stringValue(context);
+    const auto submit =
+        [stage = context.stage, clear = context.clear](const std::string& value) {
+          if (value.empty()) {
+            if (clear != nullptr) {
+              clear();
+            }
+            return;
+          }
+          if (stage != nullptr) {
+            stage(nlohmann::json(value));
+          }
+        };
+    Color parsed = clearColor();
+    const bool valid = tryParseCssColorWithNamedColors(current, parsed);
+    auto swatch = ui::box({
+        .fill = valid ? fixedColorSpec(parsed) : colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.4F),
+        .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.55F),
+        .borderWidth = Style::borderWidth,
+        .radius = Style::scaledRadiusSm(context.scale),
+        .width = 22.0F * context.scale,
+        .height = 22.0F * context.scale,
+    });
+    Box* swatchPtr = swatch.get();
+    auto input = ui::input({
+        .value = current,
+        .placeholder = context.placeholder.empty() ? std::string{"#rrggbb"} : context.placeholder,
+        .fontSize = Style::fontSizeBody * context.scale,
+        .controlHeight = Style::controlHeight * context.scale,
+        .horizontalPadding = Style::spaceSm * context.scale,
+        .clearButtonEnabled = true,
+        .width = 140.0F * context.scale,
+        .height = Style::controlHeight * context.scale,
+        .onChange =
+            [swatchPtr](const std::string& text) {
+              Color color = clearColor();
+              if (tryParseCssColorWithNamedColors(text, color)) {
+                swatchPtr->setFill(fixedColorSpec(color));
+              } else {
+                swatchPtr->setFill(colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.4F));
+              }
+            },
+        .onSubmit = submit,
+        .submitOnFocusLoss = true,
+      });
+    auto row = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .gap = Style::spaceXs * context.scale,
+        },
+        std::move(swatch), std::move(input)
+    );
+    return row;
   }
 
   bool parseNumberList(std::string_view text, std::vector<double>& values) {
@@ -662,6 +739,7 @@ namespace {
     editor->setScale(context.scale);
     editor->setMaxItems(0);
     editor->setAddLabel("Add");
+    editor->setAddPlaceholder(context.placeholder.empty() ? "Add item" : context.placeholder);
     editor->setDragTooltip("Reorder");
     editor->setItems(*items);
 
@@ -681,15 +759,6 @@ namespace {
       }
       items->push_back(std::move(value));
       publish();
-    });
-    editor->setOnAddPickerRequested([items, publish]() {
-      for (const std::string_view suggestion : {"minimize", "maximize", "close"}) {
-        if (std::ranges::find(*items, suggestion) == items->end()) {
-          items->emplace_back(suggestion);
-          publish();
-          return;
-        }
-      }
     });
     editor->setOnRemoveRequested([items, publish](std::size_t index) {
       if (index >= items->size()) {
@@ -732,6 +801,9 @@ namespace schema_form {
 
     case schema::Kind::String:
       return buildString(context);
+
+    case schema::Kind::Color:
+      return buildColor(context);
 
     case schema::Kind::FloatArray:
       return buildFloatArray(context);

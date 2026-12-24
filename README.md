@@ -2,7 +2,7 @@
 
 A standalone settings application for the [Niri](https://github.com/YaLTeR/niri) Wayland compositor, built with the same **Noctalia UI 5.6.0** C++ library, layout, palette and controls as [Umbriel Settings](https://github.com/zhafribs/umbriel-settings).
 
-The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. Displays, active keybinds, autostart and KDL-only sections (window rules, layer rules, named workspaces) are included on dedicated pages.
+The app exposes every setting in the Niri 26.04 configuration language. Numeric, boolean, enum, string, color, preset-size, gradient, list, animation, gesture, recent-window, environment and debug options come from the schema catalog (`niri_settings/schema.py`); a small Python backend feeds KDL state to the C++ UI. The interface mirrors Umbriel Settings: an Overview dashboard, grouped sidebar, page/section search, pinned section shortcuts, visual editors for Displays, Keybinds, Gestures and Animations, card-based rule editors, an Autostart list editor and a Backups page.
 
 ## Managed configuration contract
 
@@ -45,23 +45,32 @@ re-syncs shared outputs when `outputs.kdl` is restored) and two-step Delete.
 Ctrl+R reloads files from disk and Ctrl+F focuses search. Displays and Keybinds
 refresh live every 1.5 seconds while there are no pending edits.
 
+Search adapts to the page: schema pages show cross-page search results cards
+and rows, while Displays, Keybinds, Autostart, Rules & KDL, Gestures, Animations
+and Backups filter their own content. The sidebar filters pages and groups by
+title, description, keyword, and matching settings. `Advanced` reveals
+technical metadata, gradient fields and the Debug section; `Overridden` limits
+schema pages to managed or staged settings; `Reset Page` stages page overrides
+for removal (or discards pending edits on custom pages).
+
 Niri merges included config files field by field. Booleans written as bare flags in Niri's own syntax (`numlock`, `prefer-no-csd`, `tap`, ...) can only be enabled by an include; there is no explicit `false` syntax. Unchecking one removes it from `niri-settings.kdl`; it becomes disabled only if no earlier config file enables it.
 
 ## Pages
 
 | Page | Contents |
 | --- | --- |
-| General | CSD preference, screenshot path, hotkey overlay, config notification, clipboard, cursor, Xwayland satellite, switch events |
-| Input | Keyboard/XKB, repeat, touchpad, mouse, trackpoint, trackball, tablet, touch, focus/warp, Mod keys |
-| Layout | Gaps, columns, preset widths/heights, struts, focus ring, border, shadow, tab indicator, insert hint, blur, overview |
-| Gestures | Drag-and-drop edge scroll/workspace switch, hot corners, recent-windows (MRU) |
-| Animations | Global on/off and slowdown, per-animation KDL bodies |
-| System | Environment variables and all debug options |
-| Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category; search, edit chord/action, remove, or stage a new binding (validated with `niri validate` on Apply); header button opens the file with GIO |
-| Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
-| Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks |
-| Backups | Timestamped snapshots of managed/outputs/keybind files; restore or delete |
+| Overview | Session summary cards, compositor version, config locations, managed include status, outputs, palette, keybind/backup counts and build details |
+| General | CSD preference, screenshot path, hotkey overlay, config notification, clipboard, cursor, Xwayland satellite, switch events (multiline KDL editors) |
+| Input | Keyboard/XKB, repeat, touchpad, mouse, trackpoint, trackball, tablet, touch, focus/warp, Mod keys; color/gradient controls and collapsible sections |
+| Layout | Gaps, columns, preset widths/heights (reorderable list editor), struts, focus ring, border, shadow, tab indicator, insert hint, blur, overview; color swatches and advanced gradients |
+| Gestures | Visual clickable hot-corner desktop preview plus drag-and-drop edge scroll/workspace switch and recent-windows (MRU) settings |
+| Animations | Global on/off and slowdown, motion style presets (Snappy/Balanced/Expressive/Niri defaults) and per-animation duration/curve editors with raw spring fallback |
+| System | Environment variables (`KEY=VALUE` list editor) and debug options (Debug section hidden until Advanced) |
+| Displays | Draggable arrangement canvas with edge snapping, per-output picture/startup cards, mode Auto max, scale, rotation, position steppers, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category with chord badges; search, inline edit card, staged remove/undo, staged add card, validation on Apply; file button opens with GIO |
+| Autostart | Separate managed command and shell-command lists with inherited entries, drag reorder, delete and add inputs; writes `spawn-at-startup` / `spawn-sh-at-startup` nodes |
+| Rules & KDL | Tabbed Window rules / Layer rules / Workspaces page with managed block cards (edit via multiline KDL editor, duplicate, reorder, delete), inherited rules from config.kdl with Copy to managed |
+| Backups | Timestamped snapshots of managed/outputs/keybind files; search, restore or two-step delete |
 
 The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
 
@@ -117,11 +126,11 @@ The Displays page queries `niri msg --json outputs` and edits output blocks dire
 include "outputs.kdl" optional=true
 ```
 
-The app writes output blocks, reloads Niri's configuration, and then runs the `nixos-btw` helper `niri-output-save` to copy the live output state into the shared per-machine `outputs.local.toml` (used by Umbriel and Niri Displays). Live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
+The arrangement canvas shows logical output sizes and supports drag-to-move with edge snapping; the selected output is highlighted across the page. Per-output cards expose `Enabled`, mode/refresh (with **Auto max** for the highest refresh at the current resolution), scale, rotation/flip, position steppers and focus-at-startup. The app writes output blocks, reloads Niri's configuration, and then runs the `nixos-btw` helper `niri-output-save` to copy the live output state into the shared per-machine `outputs.local.toml` (used by Umbriel and Niri Displays). Live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
 
 ## Notes
 
 - The catalog is pinned to Niri 26.04's configuration schema.
-- Window rules, layer rules, named workspaces and autostart are edited as KDL blocks and checked by `niri validate` before saving.
+- Window rules, layer rules, named workspaces and autostart are edited as KDL blocks/lists and checked by `niri validate` before saving. Inherited entries from `config.kdl` are shown read-only beside managed blocks, and managed rules can be copied from inherited definitions.
 - Keybinds live in `~/.config/niri/binds.kdl` (seeded from the Nix-rendered default on first activation) because Niri rejects duplicate `binds` blocks; Niri Settings edits and validates that file directly.
 - No network access and no data collection.

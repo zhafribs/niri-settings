@@ -1,6 +1,7 @@
 #include "app/window.h"
 
 #include "app/palette.h"
+#include "app/window_internal.h"
 #include "app/schema_form.h"
 #include "core/backend.h"
 #include "core/command.h"
@@ -47,10 +48,10 @@ namespace {
 
   // Match Noctalia's Settings window geometry and metrics.
   constexpr float kWindowOutputFraction = 0.66F;
-  constexpr float kWindowWidth = 1280.0F;
-  constexpr float kWindowHeight = 600.0F;
-  constexpr float kWindowMinWidth = 1020.0F;
-  constexpr float kWindowMinHeight = 500.0F;
+  constexpr float kWindowWidth = 1100.0F;
+  constexpr float kWindowHeight = 700.0F;
+  constexpr float kWindowMinWidth = 860.0F;
+  constexpr float kWindowMinHeight = 520.0F;
   constexpr float kSidebarWidth = 200.0F;
   constexpr float kSidebarPadding = 6.0F;
   constexpr float kSidebarGap = 2.0F;
@@ -58,18 +59,6 @@ namespace {
   constexpr float kPrimaryNavGap = 6.0F;
   constexpr float kPrimaryNavPaddingH = 10.0F;
   constexpr float kCardFillOpacity = 0.4F;
-
-  std::string lower(std::string text) {
-    std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return text;
-  }
-
-  bool containsInsensitive(std::string_view haystack, std::string_view needle) {
-    if (needle.empty()) {
-      return true;
-    }
-    return lower(std::string(haystack)).find(lower(std::string(needle))) != std::string::npos;
-  }
 
   float clampOrdered(float value, float lowerBound, float upperBound) {
     if (upperBound < lowerBound) {
@@ -148,149 +137,6 @@ namespace {
     );
   }
 
-  std::unique_ptr<Flex> makeSectionTitle(std::string_view glyph, std::string_view title, float scale) {
-    return ui::row(
-        {
-            .align = FlexAlign::Center,
-            .gap = Style::spaceSm * scale,
-        },
-        ui::glyph(
-            {
-                .glyph = std::string(glyph),
-                .glyphSize = Style::fontSizeHeader * scale,
-                .color = colorSpecFromRole(ColorRole::Primary),
-            }
-        ),
-        makeLabel(title, Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::Primary), FontWeight::Bold)
-    );
-  }
-
-  Flex* addSettingsCard(Flex& parent, std::string_view title, float scale) {
-    Flex* bodyRaw = nullptr;
-    parent.addChild(
-        ui::column(
-            {
-                .align = FlexAlign::Stretch,
-                .gap = Style::spaceSm * scale,
-                .configure =
-                    [scale](Flex& container) {
-                      container.setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
-                      container.setCardStyle(scale, kCardFillOpacity);
-                    },
-            },
-            makeLabel(title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold),
-            ui::column(
-                {
-                    .out = &bodyRaw,
-                    .align = FlexAlign::Stretch,
-                    .gap = Style::spaceSm * scale,
-                }
-            )
-        )
-    );
-    return bodyRaw;
-  }
-
-  Flex* addSettingsGroupCard(
-      Flex& parent, std::string_view title, const std::string& key, float scale,
-      std::unordered_set<std::string>& expandedSet, Button* pill, ScrollView* scrollView
-  ) {
-    auto card = ui::column(
-        {
-            .align = FlexAlign::Stretch,
-            .configure =
-                [scale](Flex& container) {
-                  container.setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
-                  container.setCardStyle(scale, kCardFillOpacity);
-                },
-        }
-    );
-    auto body = ui::column(
-        {
-            .align = FlexAlign::Stretch,
-            .gap = Style::spaceSm * scale,
-            .configure =
-                [scale](Flex& container) {
-                  container.setPadding(Style::spaceSm * scale, 0.0F, 0.0F, 0.0F);
-                },
-        }
-    );
-    Flex* bodyRaw = body.get();
-    auto collapsible = std::make_unique<Collapsible>();
-    collapsible->setScale(scale);
-    collapsible->setHeaderPadding(Style::spaceXs, 0.0F);
-    collapsible->setHeader(
-        makeLabel(title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold)
-    );
-    collapsible->setBody(std::move(body));
-    collapsible->setExpandedImmediate(expandedSet.contains(key));
-
-    Collapsible* collapsibleRaw = collapsible.get();
-    auto* expandedPtr = &expandedSet;
-    const std::string sectionKey = key;
-    if (pill != nullptr) {
-      pill->setOnClick(
-          [expandedPtr, sectionKey, pill, collapsibleRaw, scrollView, scale]() {
-            if (expandedPtr->contains(sectionKey)) {
-              expandedPtr->erase(sectionKey);
-              pill->setVariant(ButtonVariant::Default);
-              collapsibleRaw->setExpanded(false);
-              return;
-            }
-            expandedPtr->insert(sectionKey);
-            pill->setVariant(ButtonVariant::Primary);
-            collapsibleRaw->setExpandedImmediate(true);
-            if (scrollView != nullptr) {
-              scrollNodeToScrollViewTop(*scrollView, *collapsibleRaw, Style::spaceMd * scale);
-            }
-          }
-      );
-    }
-    collapsible->setOnToggle(
-        [expandedPtr, sectionKey, pill](bool expanded) {
-          if (expanded) {
-            expandedPtr->insert(sectionKey);
-          } else {
-            expandedPtr->erase(sectionKey);
-          }
-          if (pill != nullptr) {
-            pill->setVariant(expanded ? ButtonVariant::Primary : ButtonVariant::Default);
-          }
-        }
-    );
-    card->addChild(std::move(collapsible));
-    parent.addChild(std::move(card));
-    return bodyRaw;
-  }
-
-  std::unique_ptr<Flex> makeEmptyState(float scale) {
-    auto emptyState = ui::column(
-        {
-            .align = FlexAlign::Center,
-            .justify = FlexJustify::Center,
-            .gap = Style::spaceSm * scale,
-            .padding = (Style::spaceLg * 2.0F) * scale,
-            .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
-            .styleRadius = Style::radiusMd,
-            .styleRadiusScale = scale,
-            .border = colorSpecFromRole(ColorRole::OutlineVariant),
-            .minWidth = 360.0F * scale,
-            .minHeight = 160.0F * scale,
-            .fillWidth = true,
-            .flexGrow = 2.0F,
-        },
-        makeLabel("No settings found", Style::fontSizeHeader * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold),
-        makeLabel(
-            "Try a different setting name or config key.", Style::fontSizeBody * scale,
-            colorSpecFromRole(ColorRole::OnSurfaceVariant)
-        )
-    );
-    return ui::row(
-        {.align = FlexAlign::Center, .fillWidth = true}, ui::box({.flexGrow = 0.5F}), std::move(emptyState),
-        ui::box({.flexGrow = 0.5F})
-    );
-  }
-
 } // namespace
 
 SettingsWindow::SettingsWindow() = default;
@@ -309,7 +155,8 @@ bool SettingsWindow::initialize(
   m_state = std::move(state);
   m_assets = std::move(assets);
   m_activePage = initialPage;
-  if (m_activePage == "overview" || m_activePage.empty() || findPage(m_activePage) == nullptr) {
+  if (m_activePage == "overview" || m_activePage == "general" || m_activePage.empty()
+      || findPage(m_activePage) == nullptr) {
     m_activePage = m_state.pages.empty() ? "General" : m_state.pages.front().id;
   }
   if (!m_state.loaded) {
@@ -500,12 +347,227 @@ const backend::Page* SettingsWindow::findPage(std::string_view id) const {
   return nullptr;
 }
 
+const schema::Option* SettingsWindow::findOption(std::string_view path) const {
+  return m_state.catalog.find(path);
+}
+
 bool SettingsWindow::optionMatchesSearch(const schema::Option& option) const {
   if (m_searchQuery.empty()) {
     return true;
   }
-  return containsInsensitive(option.label, m_searchQuery) || containsInsensitive(option.path, m_searchQuery)
-      || containsInsensitive(option.description, m_searchQuery);
+  return niri_ui::containsInsensitive(option.label, m_searchQuery)
+      || niri_ui::containsInsensitive(option.path, m_searchQuery)
+      || niri_ui::containsInsensitive(option.description, m_searchQuery)
+      || niri_ui::containsInsensitive(option.section, m_searchQuery)
+      || niri_ui::containsInsensitive(option.keyChord, m_searchQuery)
+      || niri_ui::containsInsensitive(option.keyAction, m_searchQuery);
+}
+
+std::pair<nlohmann::json, bool> SettingsWindow::resolveOptionValue(const schema::Option& option) const {
+  const auto pending = m_pending.find(option.path);
+  if (pending != m_pending.end()) {
+    if (pending->second.is_null()) {
+      return {option.hasDefault ? option.defaultValue : nlohmann::json(nullptr), false};
+    }
+    return {pending->second, true};
+  }
+  const auto found = m_state.values.find(option.path);
+  if (found != m_state.values.end() && !found->second.is_null()) {
+    return {found->second, true};
+  }
+  if (option.hasDefault) {
+    return {option.defaultValue, false};
+  }
+  return {nlohmann::json(nullptr), false};
+}
+
+bool SettingsWindow::isOptionManaged(const schema::Option& option) const {
+  return m_state.managed.contains(option.path);
+}
+
+void SettingsWindow::stageOptionValue(std::string_view path, const nlohmann::json& value) {
+  m_pending[std::string(path)] = value;
+  m_notice.clear();
+  m_noticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::clearOptionValue(std::string_view path) {
+  const std::string key(path);
+  if (m_state.managed.contains(key)) {
+    m_pending[key] = nullptr;
+  } else {
+    m_pending.erase(key);
+  }
+  m_notice.clear();
+  m_noticeError = false;
+  requestRebuild();
+}
+
+bool SettingsWindow::pageMatchesSearch(const backend::Page& page) const {
+  if (m_searchQuery.empty()) {
+    return true;
+  }
+  if (niri_ui::containsInsensitive(page.title, m_searchQuery)
+      || niri_ui::containsInsensitive(page.id, m_searchQuery)
+      || niri_ui::containsInsensitive(page.description, m_searchQuery)
+      || niri_ui::containsInsensitive(page.keywords, m_searchQuery)) {
+    return true;
+  }
+  for (const schema::Option& option : m_state.catalog.options) {
+    if (option.page == page.id && optionMatchesSearch(option)) {
+      return true;
+    }
+  }
+  if (page.id == "KDL") {
+    for (const auto& [key, entries] : m_state.rawInherited) {
+      (void)key;
+      for (const backend::RawRuleEntry& entry : entries) {
+        if (niri_ui::containsInsensitive(entry.label, m_searchQuery)
+            || niri_ui::containsInsensitive(entry.body, m_searchQuery)) {
+          return true;
+        }
+      }
+    }
+    for (const auto& [key, blocks] : m_state.rawBlocks) {
+      (void)key;
+      for (const std::string& block : blocks) {
+        if (niri_ui::containsInsensitive(block, m_searchQuery)) {
+          return true;
+        }
+      }
+    }
+  }
+  if (page.id == "Autostart") {
+    for (const auto* lists : {&m_state.autostartManaged, &m_state.autostartInherited}) {
+      for (const auto* items : {&lists->command, &lists->shell}) {
+        for (const std::string& item : *items) {
+          if (niri_ui::containsInsensitive(item, m_searchQuery)) {
+            return true;
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+bool SettingsWindow::isContentSearchPage(std::string_view pageId) const {
+  return pageId == "Displays" || pageId == "Keybinds" || pageId == "Autostart" || pageId == "KDL"
+      || pageId == "Backups" || pageId == "Gestures" || pageId == "Animations";
+}
+
+bool SettingsWindow::pageSupportsAdvancedFilter() const {
+  return m_activePage == "General" || m_activePage == "Input" || m_activePage == "Layout"
+      || m_activePage == "Gestures" || m_activePage == "Animations" || m_activePage == "System";
+}
+
+bool SettingsWindow::pageSupportsOverriddenFilter() const {
+  return pageSupportsAdvancedFilter();
+}
+
+bool SettingsWindow::pageSupportsReset() const {
+  return pageSupportsAdvancedFilter() || m_activePage == "Displays" || m_activePage == "Autostart"
+      || m_activePage == "KDL";
+}
+
+std::string SettingsWindow::resetPageLabel() const {
+  if (m_activePage == "Displays") {
+    return "Reset Displays";
+  }
+  if (m_activePage == "Autostart") {
+    return "Reset Autostart";
+  }
+  if (m_activePage == "KDL") {
+    return "Reset Rules";
+  }
+  return "Reset Page";
+}
+
+void SettingsWindow::resetCurrentPage() {
+  m_pendingResetPage = false;
+  if (m_activePage == "Displays") {
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+      if (it->first.starts_with("display.")) {
+        it = m_pending.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    m_notice = "Discarded pending display edits.";
+    m_noticeError = false;
+    requestRebuild();
+    return;
+  }
+  if (m_activePage == "Autostart") {
+    const bool managed = !m_state.autostartManaged.command.empty()
+        || !m_state.autostartManaged.shell.empty();
+    if (managed) {
+      m_pending["autostart"] = nlohmann::json{{"command", nlohmann::json::array()}, {"shell", nlohmann::json::array()}};
+      m_notice = "Managed startup commands are staged for removal. Review and press Apply.";
+    } else {
+      m_pending.erase("autostart");
+      m_notice = "No managed startup commands to reset.";
+    }
+    m_autostartError.clear();
+    m_noticeError = false;
+    requestRebuild();
+    return;
+  }
+  if (m_activePage == "KDL") {
+    bool staged = false;
+    for (const char* rawKey : {"window-rule", "layer-rule", "workspace"}) {
+      const std::string key(rawKey);
+      const auto blocks = m_state.rawBlocks.find(key);
+      const bool managed = blocks != m_state.rawBlocks.end() && !blocks->second.empty();
+      const std::string path = "raw." + key;
+      if (managed) {
+        m_pending[path] = nullptr;
+        staged = true;
+      } else {
+        m_pending.erase(path);
+      }
+    }
+    m_ruleEditorOpen = false;
+    m_ruleEditorNew = false;
+    m_ruleEditIndex.reset();
+    m_ruleDraftText.clear();
+    m_ruleError.clear();
+    m_notice = staged ? "Managed rules are staged for removal. Review and press Apply."
+                      : "No managed rules to reset.";
+    m_noticeError = false;
+    requestRebuild();
+    return;
+  }
+
+  bool staged = false;
+  for (const schema::Option& option : m_state.catalog.options) {
+    if (option.page != m_activePage || option.form == "keybind" || option.form == "display"
+        || option.form == "raw" || option.form == "readonly") {
+      continue;
+    }
+    if (m_state.managed.contains(option.path)) {
+      m_pending[option.path] = nullptr;
+      staged = true;
+    } else {
+      m_pending.erase(option.path);
+    }
+  }
+  m_notice = staged ? "Overrides on this page are staged for removal. Review and press Apply."
+                   : "No overrides on this page.";
+  m_noticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::ensureExpandedDefault(std::string_view pageId, std::string_view firstSection) {
+  auto& expanded = m_expandedSections[std::string(pageId)];
+  const std::string pageKey(pageId);
+  if (!m_seededPages.contains(pageKey)) {
+    m_seededPages.insert(pageKey);
+    if (!firstSection.empty()) {
+      expanded.insert(std::string(firstSection));
+    }
+  }
 }
 
 std::filesystem::path SettingsWindow::draftPath() { return files::stateDirectory() / "draft.json"; }
@@ -593,6 +655,16 @@ void SettingsWindow::reloadState() {
   m_pending.clear();
   clearDraft();
   m_reviewOpen = false;
+  m_ruleEditorOpen = false;
+  m_ruleEditorNew = false;
+  m_ruleEditIndex.reset();
+  m_ruleDraftText.clear();
+  m_ruleError.clear();
+  m_keybindEditPath.clear();
+  m_keybindDraftChord.clear();
+  m_keybindDraftAction.clear();
+  m_autostartError.clear();
+  m_pendingResetPage = false;
   if (!m_state.loaded) {
     m_notice = m_state.error;
     m_noticeError = true;
@@ -620,14 +692,9 @@ std::unique_ptr<Node> SettingsWindow::buildReviewPage(float scale) {
       {
           .align = FlexAlign::Stretch,
           .gap = Style::spaceMd * scale,
-          .padding = Style::spaceMd * scale,
+          .paddingV = Style::spaceSm * scale,
+          .paddingH = Style::spaceLg * scale,
       }
-  );
-  page->addChild(
-      makeLabel(
-          "Nothing has been written yet. Review the pending changes below before confirming.",
-          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
-      )
   );
   auto card = ui::column(
       {
@@ -677,6 +744,27 @@ std::unique_ptr<Node> SettingsWindow::buildReviewPage(float scale) {
   for (const std::string& path : keys) {
     const nlohmann::json& value = m_pending.at(path);
     const schema::Option* option = optionFor(path);
+    if (path == "autostart") {
+      if (value.is_object()) {
+        const auto count = [&value](std::string_view key) {
+          if (!value.contains(std::string(key)) || !value[std::string(key)].is_array()) {
+            return std::size_t{0};
+          }
+          return value[std::string(key)].size();
+        };
+        const std::size_t commands = count("command");
+        const std::size_t shells = count("shell");
+        addTitle("Autostart commands");
+        addDetail(std::format(
+            "{} startup command{}, {} shell command{}", commands, commands == 1 ? "" : "s", shells,
+            shells == 1 ? "" : "s"
+        ));
+      } else {
+        addTitle("Autostart commands");
+        addDetail("Reset managed startup commands");
+      }
+      continue;
+    }
     if (path == "keybind.new") {
       if (value.is_object()) {
         const std::string chord = value.value("chord", std::string{});
@@ -722,7 +810,17 @@ std::unique_ptr<Node> SettingsWindow::buildReviewPage(float scale) {
     if (path.starts_with("raw.")) {
       const std::string label = option != nullptr && !option->label.empty() ? option->label : path;
       addTitle(std::format("{} · {}", label, path));
-      addDetail(value.is_null() ? "Reset to inherited KDL" : "Managed KDL updated");
+      if (value.is_null()) {
+        addDetail("Reset to inherited KDL");
+      } else if (value.is_string()) {
+        const std::size_t blocks = niri_ui::splitTopLevelKdlBlocks(value.get<std::string>()).size();
+        addDetail(
+            blocks == 0 ? std::string("Managed KDL section cleared")
+                        : std::format("{} managed block{}", blocks, blocks == 1 ? "" : "s")
+        );
+      } else {
+        addDetail("Managed KDL updated");
+      }
       continue;
     }
     const std::string label = option != nullptr && !option->label.empty() ? option->label : path;
@@ -986,6 +1084,16 @@ void SettingsWindow::applyChanges(bool trialMode) {
   m_pending.clear();
   clearDraft();
   m_reviewOpen = false;
+  m_ruleEditorOpen = false;
+  m_ruleEditorNew = false;
+  m_ruleEditIndex.reset();
+  m_ruleDraftText.clear();
+  m_ruleError.clear();
+  m_keybindEditPath.clear();
+  m_keybindDraftChord.clear();
+  m_keybindDraftAction.clear();
+  m_autostartError.clear();
+  m_pendingResetPage = false;
   m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
   m_notice = message.empty() ? (trialMode ? "Trying display changes." : "Saved and reloaded Niri.") : message;
   m_noticeError = false;
@@ -999,6 +1107,16 @@ void SettingsWindow::discardChanges() {
   m_pending.clear();
   clearDraft();
   m_reviewOpen = false;
+  m_ruleEditorOpen = false;
+  m_ruleEditorNew = false;
+  m_ruleEditIndex.reset();
+  m_ruleDraftText.clear();
+  m_ruleError.clear();
+  m_keybindEditPath.clear();
+  m_keybindDraftChord.clear();
+  m_keybindDraftAction.clear();
+  m_autostartError.clear();
+  m_pendingResetPage = false;
   m_notice = "Discarded unapplied edits.";
   m_noticeError = false;
   requestRebuild();
@@ -1050,7 +1168,8 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
       {
           .align = FlexAlign::Stretch,
           .gap = Style::spaceMd * scale,
-          .padding = Style::spaceMd * scale,
+          .paddingV = Style::spaceSm * scale,
+          .paddingH = Style::spaceLg * scale,
       }
   );
   page->addChild(
@@ -1059,7 +1178,16 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
           Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
       )
   );
-  const std::vector<backend::BackupInfo> backups = backend::listBackups();
+  const std::vector<backend::BackupInfo> allBackups = backend::listBackups();
+  std::vector<backend::BackupInfo> backups;
+  for (const backend::BackupInfo& backup : allBackups) {
+    if (!m_searchQuery.empty()
+        && !niri_ui::containsInsensitive(backup.path.filename().string(), m_searchQuery)
+        && !niri_ui::containsInsensitive(backup.target.string(), m_searchQuery)) {
+      continue;
+    }
+    backups.push_back(backup);
+  }
   auto summary = ui::row(
       {
           .align = FlexAlign::Center,
@@ -1070,8 +1198,11 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
   );
   summary->addChild(
       makeLabel(
-          backups.empty() ? "No backups yet"
-                          : std::format("{} backup{}", backups.size(), backups.size() == 1 ? "" : "s"),
+          allBackups.empty() ? "No backups yet"
+              : !m_searchQuery.empty()
+              ? std::format("{} of {} backup{} match", backups.size(), allBackups.size(),
+                            allBackups.size() == 1 ? "" : "s")
+              : std::format("{} backup{}", backups.size(), backups.size() == 1 ? "" : "s"),
           Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
       )
   );
@@ -1083,11 +1214,20 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
       )
   );
   page->addChild(std::move(summary));
-  if (backups.empty()) {
+  if (allBackups.empty()) {
     page->addChild(
         makeLabel(
             "Backups appear here after settings are applied or a config file is updated.",
             Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+    return page;
+  }
+  if (backups.empty()) {
+    page->addChild(
+        makeLabel(
+            std::format("No backups match \"{}\".", m_searchQuery),
+            Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
         )
     );
     return page;
@@ -1272,21 +1412,41 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
           .align = FlexAlign::Center,
           .justify = FlexJustify::Start,
           .wrap = true,
-          .gap = Style::spaceMd * scale,
+          .gap = Style::spaceSm * scale,
       }
   );
+
+  std::string placeholder = "Search pages…";
+  if (m_activePage == "General" || m_activePage == "Input" || m_activePage == "Layout"
+      || m_activePage == "System") {
+    placeholder = "Search settings…";
+  } else if (m_activePage == "Displays") {
+    placeholder = "Search displays…";
+  } else if (m_activePage == "Keybinds") {
+    placeholder = "Search keybinds…";
+  } else if (m_activePage == "Autostart") {
+    placeholder = "Search autostart…";
+  } else if (m_activePage == "KDL") {
+    placeholder = "Search rules…";
+  } else if (m_activePage == "Gestures") {
+    placeholder = "Search gestures…";
+  } else if (m_activePage == "Animations") {
+    placeholder = "Search animations…";
+  } else if (m_activePage == "Backups") {
+    placeholder = "Search backups…";
+  }
 
   filters->addChild(
       ui::input(
           {
               .out = &m_searchInput,
               .value = m_searchQuery,
-              .placeholder = "Search settings…",
+              .placeholder = placeholder,
               .fontSize = Style::fontSizeBody * scale,
               .controlHeight = Style::controlHeight * scale,
               .horizontalPadding = Style::spaceSm * scale,
               .clearButtonEnabled = true,
-              .width = 320.0F * scale,
+              .width = 300.0F * scale,
               .height = Style::controlHeight * scale,
               .onChange =
                   [this](const std::string& value) {
@@ -1301,6 +1461,7 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
                     }
                     m_searchQuery = value;
                     m_reviewOpen = false;
+                    m_pendingResetPage = false;
                     m_focusSearchOnRebuild = true;
                     requestRebuild();
                   },
@@ -1308,89 +1469,74 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
       )
   );
   filters->addChild(ui::spacer());
-  filters->addChild(
-      makeLabel(
-          "Advanced", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Normal
-      )
-  );
-  filters->addChild(
-      ui::toggle(
-          {
-              .checked = m_showAdvanced,
-              .scale = scale,
-              .onChange =
-                  [this](bool value) {
-                    m_showAdvanced = value;
-                    m_pendingResetPage = false;
-                    m_contentScrollState.offset = 0.0F;
-                    requestRebuild();
-                  },
-          }
-      )
-  );
-  filters->addChild(
-      makeLabel(
-          "Overridden", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Normal
-      )
-  );
-  filters->addChild(
-      ui::toggle(
-          {
-              .checked = m_showOverriddenOnly,
-              .scale = scale,
-              .onChange =
-                  [this](bool value) {
-                    m_showOverriddenOnly = value;
-                    m_pendingResetPage = false;
-                    m_contentScrollState.offset = 0.0F;
-                    requestRebuild();
-                  },
-          }
-      )
-  );
 
-  bool pageHasOverrides = false;
-  for (const schema::Option& option : m_state.catalog.options) {
-    if (option.page != m_activePage || option.form == "keybind" || option.form == "readonly") {
-      continue;
-    }
-    if (m_state.managed.contains(option.path) || m_pending.contains(option.path)) {
-      pageHasOverrides = true;
-      break;
-    }
+  if (pageSupportsAdvancedFilter()) {
+    filters->addChild(
+        makeLabel(
+            "Advanced", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            FontWeight::Normal
+        )
+    );
+    filters->addChild(
+        ui::toggle(
+            {
+                .checked = m_showAdvanced,
+                .scale = scale,
+                .onChange =
+                    [this](bool value) {
+                      m_showAdvanced = value;
+                      m_pendingResetPage = false;
+                      m_contentScrollState.offset = 0.0F;
+                      requestRebuild();
+                    },
+            }
+        )
+    );
   }
-  if (pageHasOverrides) {
+  if (pageSupportsOverriddenFilter()) {
+    filters->addChild(
+        makeLabel(
+            "Overridden", Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            FontWeight::Normal
+        )
+    );
+    filters->addChild(
+        ui::toggle(
+            {
+                .checked = m_showOverriddenOnly,
+                .scale = scale,
+                .onChange =
+                    [this](bool value) {
+                      m_showOverriddenOnly = value;
+                      m_pendingResetPage = false;
+                      m_contentScrollState.offset = 0.0F;
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+  }
+  if (pageSupportsReset() && m_state.loaded) {
+    const bool confirming = m_pendingResetPage;
     filters->addChild(
         ui::button(
             {
-                .text = m_pendingResetPage ? "Confirm Reset" : "Reset Page",
+                .text = confirming ? "Confirm Reset" : resetPageLabel(),
                 .fontSize = Style::fontSizeCaption * scale,
-                .variant = m_pendingResetPage ? ButtonVariant::Destructive : ButtonVariant::Ghost,
+                .variant = confirming ? ButtonVariant::Destructive : ButtonVariant::Ghost,
                 .minHeight = Style::controlHeightSm * scale,
                 .paddingV = Style::spaceXs * scale,
                 .paddingH = Style::spaceSm * scale,
                 .styleRadius = Style::radiusMd,
                 .styleRadiusScale = scale,
                 .onClick =
-                    [this]() {
-                      if (!m_pendingResetPage) {
+                    [this, confirming]() {
+                      if (!confirming) {
                         m_pendingResetPage = true;
                         requestRebuild();
                         return;
                       }
-                      m_pendingResetPage = false;
-                      for (const schema::Option& option : m_state.catalog.options) {
-                        if (option.page != m_activePage || option.form == "keybind"
-                            || option.form == "readonly") {
-                          continue;
-                        }
-                        if (m_state.managed.contains(option.path) || m_pending.contains(option.path)) {
-                          m_pending[option.path] = nullptr;
-                        }
-                      }
-                      m_notice.clear();
-                      m_noticeError = false;
-                      requestRebuild();
+                      resetCurrentPage();
                     },
             }
         )
@@ -1597,9 +1743,33 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
   nav->setGap(kSidebarGap * scale);
   nav->setPadding(kSidebarPadding * scale);
 
-  const bool searchActive = !m_searchQuery.empty();
+  const bool filteringContent = isContentSearchPage(m_activePage) && !m_searchQuery.empty();
+  std::size_t visible = 0;
+  std::string currentGroup;
   for (const backend::Page& page : m_state.pages) {
-    const bool selected = !searchActive && page.id == m_activePage;
+    if (!filteringContent && !pageMatchesSearch(page)) {
+      continue;
+    }
+    if (!page.group.empty() && page.group != currentGroup) {
+      currentGroup = page.group;
+      auto groupRow = ui::row(
+          {
+              .align = FlexAlign::Center,
+              .gap = Style::spaceXs * scale,
+              .paddingV = 4.0F * scale,
+              .paddingH = 10.0F * scale,
+              .fillWidth = true,
+          }
+      );
+      auto groupLabel = makeLabel(
+          page.group, Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Bold
+      );
+      groupLabel->setFlexGrow(1.0F);
+      groupRow->addChild(std::move(groupLabel));
+      nav->addChild(std::move(groupRow));
+    }
+    ++visible;
+    const bool selected = (m_searchQuery.empty() || filteringContent) && page.id == m_activePage;
     const std::string pageId = page.id;
     nav->addChild(
         ui::button(
@@ -1636,6 +1806,19 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
         )
     );
   }
+  if (visible == 0) {
+    auto empty = ui::column(
+        {
+            .align = FlexAlign::Stretch,
+            .gap = Style::spaceXs * scale,
+            .padding = Style::spaceSm * scale,
+        },
+        makeLabel(
+            "No pages match", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+    nav->addChild(std::move(empty));
+  }
   return sidebarScroll;
 }
 
@@ -1652,6 +1835,303 @@ std::unique_ptr<Flex> SettingsWindow::buildBody(Renderer& /*renderer*/, float sc
   return body;
 }
 
+void SettingsWindow::addOptionRowForPage(Flex& parent, const schema::Option& option, float scale) {
+  auto [value, hasValue] = resolveOptionValue(option);
+  const auto pendingIt = m_pending.find(option.path);
+  const bool staged = pendingIt != m_pending.end() && !pendingIt->second.is_null();
+  const bool pendingReset = pendingIt != m_pending.end() && pendingIt->second.is_null();
+  niri_ui::OptionRowSpec spec{
+      .option = option,
+      .value = &value,
+      .hasValue = hasValue,
+      .managed = isOptionManaged(option),
+      .staged = staged,
+      .pendingReset = pendingReset,
+      .enabled = m_state.loaded,
+      .advanced = m_showAdvanced,
+      .stage =
+          [this, path = option.path](const nlohmann::json& next) {
+            stageOptionValue(path, next);
+          },
+      .clear =
+          [this, path = option.path]() {
+            clearOptionValue(path);
+          },
+      .scale = scale,
+  };
+  niri_ui::addOptionRow(parent, std::move(spec));
+}
+
+std::unique_ptr<Node> SettingsWindow::buildSchemaPage(float scale) {
+  auto page = ui::column(
+      {
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceMd * scale,
+          .paddingV = Style::spaceSm * scale,
+          .paddingH = Style::spaceLg * scale,
+      }
+  );
+
+  const auto overridden = [this](const schema::Option& option) {
+    return isOptionManaged(option) || m_pending.contains(option.path);
+  };
+  const auto passesFilters = [&](const schema::Option& option) {
+    if (option.page != m_activePage || option.form == "keybind" || option.form == "display"
+        || option.form == "raw" || option.form == "readonly") {
+      return false;
+    }
+    if (m_showOverriddenOnly && !overridden(option)) {
+      return false;
+    }
+    if (!m_showAdvanced && !overridden(option)) {
+      if (option.page == "System" && option.section == "Debug") {
+        return false;
+      }
+      if (option.niriKind == "gradient") {
+        return false;
+      }
+    }
+    return optionMatchesSearch(option);
+  };
+  const auto visibleValue = [this](const schema::Option& option) {
+    const auto pending = m_pending.find(option.path);
+    if (pending != m_pending.end() && !pending->second.is_null()) {
+      return true;
+    }
+    return isOptionManaged(option);
+  };
+  (void)visibleValue;
+
+  std::vector<const schema::Option*> options;
+  for (const schema::Option& option : m_state.catalog.options) {
+    if (passesFilters(option)) {
+      options.push_back(&option);
+    }
+  }
+  std::vector<std::string> sections;
+  for (const schema::Option* option : options) {
+    if (std::ranges::find(sections, option->section) == sections.end()) {
+      sections.push_back(option->section);
+    }
+  }
+  ensureExpandedDefault(m_activePage, sections.empty() ? std::string_view{} : std::string_view(sections.front()));
+  auto& expanded = m_expandedSections[m_activePage];
+
+  if (options.empty()) {
+    niri_ui::addNoticeCard(
+        *page, "No settings match",
+        m_showOverriddenOnly ? "No overridden settings are on this page."
+                             : "Try a different search term or turn off Overridden.",
+        false, scale
+    );
+    return page;
+  }
+
+  for (const std::string& section : sections) {
+    std::size_t count = 0;
+    for (const schema::Option* option : options) {
+      if (option->section == section) {
+        ++count;
+      }
+    }
+    auto header = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .gap = Style::spaceXs * scale,
+            .fillWidth = true,
+        },
+        niri_ui::makeLabel(
+            section, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+        ),
+        niri_ui::makeBadge(
+            std::format("{}", count), colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.55F),
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+        )
+    );
+    Flex* body = niri_ui::addCollapsibleSectionWithHeader(
+        *page, m_pagePillRow, std::move(header), section, section, expanded, scale
+    );
+    for (const schema::Option* option : options) {
+      if (option->section == section) {
+        addOptionRowForPage(*body, *option, scale);
+      }
+    }
+  }
+  return page;
+}
+
+std::unique_ptr<Node> SettingsWindow::buildSearchPage(float scale) {
+  auto page = ui::column(
+      {
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceMd * scale,
+          .paddingV = Style::spaceSm * scale,
+          .paddingH = Style::spaceLg * scale,
+      }
+  );
+  const auto searchable = [](const schema::Option& option) {
+    return option.form != "keybind" && option.form != "display" && option.form != "raw"
+        && option.form != "readonly";
+  };
+  std::size_t total = 0;
+  for (const backend::Page& info : m_state.pages) {
+    for (const schema::Option& option : m_state.catalog.options) {
+      if (option.page == info.id && searchable(option) && optionMatchesSearch(option)) {
+        ++total;
+      }
+    }
+  }
+
+  if (total == 0) {
+    std::size_t pageMatches = 0;
+    for (const backend::Page& info : m_state.pages) {
+      if (!pageMatchesSearch(info)) {
+        continue;
+      }
+      ++pageMatches;
+      auto card = ui::column(
+          {
+              .align = FlexAlign::Stretch,
+              .gap = Style::spaceXs * scale,
+              .configure =
+                  [scale](Flex& flex) {
+                    flex.setCardStyle(scale, 0.4F);
+                    flex.setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
+                  },
+          }
+      );
+      auto row = ui::row(
+          {
+              .align = FlexAlign::Center,
+              .gap = Style::spaceSm * scale,
+              .fillWidth = true,
+          },
+          ui::glyph(
+              {
+                  .glyph = info.glyph,
+                  .glyphSize = Style::fontSizeTitle * scale,
+                  .color = colorSpecFromRole(ColorRole::Primary),
+              }
+          ),
+          niri_ui::makeLabel(
+              info.title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+          )
+      );
+      card->addChild(std::move(row));
+      card->addChild(
+          niri_ui::makeLabel(
+              info.description, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+          )
+      );
+      const std::string pageId = info.id;
+      card->addChild(
+          ui::button(
+              {
+                  .text = "Open " + info.title,
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .variant = ButtonVariant::Secondary,
+                  .minHeight = Style::controlHeightSm * scale,
+                  .paddingV = Style::spaceXs * scale,
+                  .paddingH = Style::spaceSm * scale,
+                  .styleRadius = Style::radiusMd,
+                  .styleRadiusScale = scale,
+                  .onClick =
+                      [this, pageId]() {
+                        m_activePage = pageId;
+                        m_searchQuery.clear();
+                        m_reviewOpen = false;
+                        m_pendingResetPage = false;
+                        m_contentScrollState.offset = 0.0F;
+                        requestRebuild();
+                      },
+              }
+          )
+      );
+      page->addChild(std::move(card));
+    }
+    if (pageMatches == 0) {
+      niri_ui::addNoticeCard(
+          *page, "No settings found",
+          "Try a different setting name, page name, or config key.", false, scale
+      );
+    }
+    return page;
+  }
+
+  auto summary = ui::row(
+      {
+          .align = FlexAlign::Center,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      },
+      niri_ui::makeBadge(
+          std::format("{} matching setting{}", total, total == 1 ? "" : "s"),
+          colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+      ),
+      niri_ui::makeLabel(
+          "Results across every settings page", Style::fontSizeCaption * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      )
+  );
+  page->addChild(std::move(summary));
+
+  for (const backend::Page& info : m_state.pages) {
+    std::vector<const schema::Option*> matches;
+    for (const schema::Option& option : m_state.catalog.options) {
+      if (option.page == info.id && searchable(option) && optionMatchesSearch(option)) {
+        matches.push_back(&option);
+      }
+    }
+    if (matches.empty()) {
+      continue;
+    }
+    auto header = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .gap = Style::spaceXs * scale,
+            .fillWidth = true,
+        },
+        ui::glyph(
+            {
+                .glyph = info.glyph,
+                .glyphSize = Style::fontSizeTitle * scale,
+                .color = colorSpecFromRole(ColorRole::Primary),
+            }
+        ),
+        niri_ui::makeLabel(
+            info.title, Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+        ),
+        niri_ui::makeBadge(
+            std::format("{}", matches.size()), colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.55F),
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+        )
+    );
+    Flex* body = niri_ui::addSectionWithHeader(*page, std::move(header), scale);
+    std::string lastSection;
+    for (const schema::Option* option : matches) {
+      if (option->section != lastSection) {
+        lastSection = option->section;
+        body->addChild(
+            ui::row(
+                {
+                    .align = FlexAlign::Center,
+                    .gap = Style::spaceXs * scale,
+                    .paddingV = Style::spaceXs * scale,
+                    .fillWidth = true,
+                },
+                niri_ui::makeLabel(
+                    lastSection, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                    FontWeight::Bold
+                )
+            )
+        );
+      }
+      addOptionRowForPage(*body, *option, scale);
+    }
+  }
+  return page;
+}
+
 std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
   auto contentColumn = ui::column(
       {
@@ -1665,7 +2145,10 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       {
           .align = FlexAlign::Center,
           .fillWidth = true,
-          .configure = [scale](Flex& flex) { flex.setPadding(Style::spaceMd * scale, Style::spaceLg * scale, 0.0F, Style::spaceLg * scale); },
+          .configure =
+              [scale](Flex& flex) {
+                flex.setPadding(Style::spaceMd * scale, Style::spaceLg * scale, 0.0F, Style::spaceLg * scale);
+              },
       }
   );
   auto groupJumpRow = ui::row(
@@ -1674,7 +2157,10 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
           .wrap = true,
           .gap = Style::spaceXs * scale,
           .fillWidth = true,
-          .configure = [scale](Flex& flex) { flex.setPadding(Style::spaceSm * scale, Style::spaceLg * scale, 0.0F, Style::spaceLg * scale); },
+          .configure =
+              [scale](Flex& flex) {
+                flex.setPadding(Style::spaceXs * scale, Style::spaceLg * scale, 0.0F, Style::spaceLg * scale);
+              },
       }
   );
 
@@ -1683,10 +2169,9 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
           .state = &m_contentScrollState,
           .contentScale = scale,
           .scrollbarVisible = true,
-          .viewportPaddingH = 0.0F,
+          .viewportPaddingH = 2.0F * scale,
           .viewportPaddingV = Style::spaceSm * scale,
           .flexGrow = 1.0F,
-          .onScrollChanged = [](float) {},
           .configure =
               [](ScrollView& scrollView) {
                 scrollView.clearFill();
@@ -1697,551 +2182,77 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
   auto* content = scroll->content();
   content->setDirection(FlexDirection::Vertical);
   content->setAlign(FlexAlign::Stretch);
-  content->setGap(Style::spaceMd * scale);
+  content->setGap(0.0F);
+  m_pagePillRow = groupJumpRow.get();
 
-  const bool searching = !m_searchQuery.empty();
-  const auto isOverridden = [this](const schema::Option& option) {
-    if (m_state.managed.contains(option.path)) {
-      return true;
-    }
-    const auto pending = m_pending.find(option.path);
-    return pending != m_pending.end() && !pending->second.is_null();
-  };
-  const auto passesFilters = [&](const schema::Option& option) {
-    if (!m_showAdvanced && option.form == "raw") {
-      return false;
-    }
-    return optionMatchesSearch(option) && (!m_showOverriddenOnly || isOverridden(option));
-  };
-  const auto resolveValue = [this](const schema::Option& option) -> std::pair<nlohmann::json, bool> {
-    const auto pending = m_pending.find(option.path);
-    if (pending != m_pending.end()) {
-      if (pending->second.is_null()) {
-        return {option.defaultValue, false};
-      }
-      return {pending->second, true};
-    }
-    const auto found = m_state.values.find(option.path);
-    if (found != m_state.values.end() && !found->second.is_null()) {
-      return {found->second, true};
-    }
-    if (option.hasDefault) {
-      return {option.defaultValue, false};
-    }
-    return {nullptr, false};
-  };
-  const auto stageValue = [this](std::string_view path, const nlohmann::json& value) {
-    m_pending[std::string(path)] = value;
-    m_notice.clear();
-    m_noticeError = false;
-    requestRebuild();
-  };
-  const auto clearValue = [this](std::string_view path) {
-    m_pending[std::string(path)] = nullptr;
-    m_notice.clear();
-    m_noticeError = false;
-    requestRebuild();
-  };
-
-  const auto addOptionRow = [&](Flex& parent, const schema::Option& option) {
-    const auto [current, hasValue] = resolveValue(option);
-    const bool overridden = isOverridden(option);
-    const bool managed = m_state.managed.contains(option.path) || m_pending.contains(option.path);
-
-    if (option.form == "keybind") {
-      std::string chord = option.keyChord.empty() ? option.label : option.keyChord;
-      std::string action = option.keyAction;
-      bool stagedRemoval = false;
-      const auto pendingIt = m_pending.find(option.path);
-      if (pendingIt != m_pending.end()) {
-        if (pendingIt->second.is_null()) {
-          stagedRemoval = true;
-        } else if (pendingIt->second.is_object()) {
-          chord = pendingIt->second.value("chord", chord);
-          action = pendingIt->second.value("action", action);
-        }
-      }
-      auto chordState = std::make_shared<std::string>(chord);
-      auto actionState = std::make_shared<std::string>(action);
-      const auto stageKeybind = [this, path = option.path, chordState, actionState]() {
-        m_pending[std::string(path)] = nlohmann::json{{"chord", *chordState}, {"action", *actionState}};
-        m_notice.clear();
-        m_noticeError = false;
-        requestRebuild();
-      };
-      auto row = ui::row(
-          {
-              .align = FlexAlign::Center,
-              .gap = Style::spaceSm * scale,
-              .paddingV = 2.0F * scale,
-              .minHeight = Style::controlHeightSm * scale,
-              .fillWidth = true,
-          }
-      );
-      if (stagedRemoval) {
-        row->addChild(
-            makeStatusBadge(
-                "Removing", colorSpecFromRole(ColorRole::Error, 0.14F), colorSpecFromRole(ColorRole::Error), scale
-            )
-        );
-      }
-      row->addChild(
-          ui::input(
-              {
-                  .value = chord,
-                  .placeholder = "Mod+B",
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .controlHeight = Style::controlHeightSm * scale,
-                  .horizontalPadding = Style::spaceSm * scale,
-                  .width = 160.0F * scale,
-                  .height = Style::controlHeightSm * scale,
-                  .onChange = [chordState](const std::string& value) { *chordState = value; },
-                  .onSubmit = [chordState, stageKeybind](const std::string& value) {
-                    *chordState = value;
-                    stageKeybind();
-                  },
-                  .submitOnFocusLoss = true,
-              }
-          )
-      );
-      row->addChild(
-          ui::input(
-              {
-                  .value = action,
-                  .placeholder = "spawn \"firefox\"",
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .controlHeight = Style::controlHeightSm * scale,
-                  .horizontalPadding = Style::spaceSm * scale,
-                  .width = 340.0F * scale,
-                  .height = Style::controlHeightSm * scale,
-                  .flexGrow = 1.0F,
-                  .onChange = [actionState](const std::string& value) { *actionState = value; },
-                  .onSubmit = [actionState, stageKeybind](const std::string& value) {
-                    *actionState = value;
-                    stageKeybind();
-                  },
-                  .submitOnFocusLoss = true,
-              }
-          )
-      );
-      if (stagedRemoval) {
-        row->addChild(
-            ui::button(
-                {
-                    .glyph = "arrow-back-up",
-                    .glyphSize = Style::fontSizeBody * scale,
-                    .variant = ButtonVariant::Ghost,
-                    .tooltip = "Undo remove",
-                    .minWidth = Style::controlHeightSm * scale,
-                    .minHeight = Style::controlHeightSm * scale,
-                    .padding = Style::spaceXs * scale,
-                    .styleRadius = Style::radiusMd,
-                    .styleRadiusScale = scale,
-                    .onClick =
-                        [this, path = option.path]() {
-                          m_pending.erase(std::string(path));
-                          requestRebuild();
-                        },
-                }
-            )
-        );
-      } else {
-        row->addChild(
-            ui::button(
-                {
-                    .glyph = "trash",
-                    .glyphSize = Style::fontSizeBody * scale,
-                    .variant = ButtonVariant::Ghost,
-                    .tooltip = "Remove keybind",
-                    .minWidth = Style::controlHeightSm * scale,
-                    .minHeight = Style::controlHeightSm * scale,
-                    .padding = Style::spaceXs * scale,
-                    .styleRadius = Style::radiusMd,
-                    .styleRadiusScale = scale,
-                    .onClick = [clearValue, path = option.path]() { clearValue(path); },
-                }
-            )
-        );
-      }
-      parent.addChild(std::move(row));
-      return;
-    }
-
-    auto copy = ui::column(
+  const auto setHero = [&](std::string_view glyph, std::string_view title, std::string_view description) {
+    auto hero = ui::column(
         {
             .align = FlexAlign::Stretch,
             .gap = Style::spaceXs * scale,
             .flexGrow = 1.0F,
         }
     );
-    auto titleRow = ui::row(
-        {
-            .align = FlexAlign::Center,
-            .gap = Style::spaceSm * scale,
-            .fillWidth = true,
-        }
-    );
-    titleRow->addChild(
-        makeLabel(
-            option.label.empty() ? option.path : option.label, Style::fontSizeBody * scale,
-            colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
-        )
-    );
-    copy->addChild(std::move(titleRow));
-    if (!option.description.empty()) {
-      copy->addChild(
+    hero->addChild(niri_ui::makeSectionTitle(glyph, title, scale));
+    if (!description.empty()) {
+      hero->addChild(
           ui::label(
               {
-                  .text = option.description,
+                  .text = std::string(description),
                   .fontSize = Style::fontSizeCaption * scale,
                   .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                  .maxLines = option.form == "readonly" ? 0 : 5,
+                  .maxLines = 2,
               }
           )
       );
     }
-
-    auto actions = ui::row(
-        {
-            .align = FlexAlign::Center,
-            .gap = Style::spaceSm * scale,
-        }
-    );
-    if (overridden) {
-      actions->addChild(
-          makeStatusBadge(
-              "Override", colorSpecFromRole(ColorRole::PrimaryContainer),
-              colorSpecFromRole(ColorRole::OnPrimaryContainer), scale
-          )
-      );
-    }
-    if (managed) {
-      actions->addChild(
-          ui::button(
-              {
-                  .text = "Reset",
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .variant = ButtonVariant::Ghost,
-                  .minHeight = Style::controlHeightSm * scale,
-                  .paddingV = Style::spaceXs * scale,
-                  .paddingH = Style::spaceSm * scale,
-                  .styleRadius = Style::radiusMd,
-                  .styleRadiusScale = scale,
-                  .onClick = [clearValue, path = option.path]() { clearValue(path); },
-              }
-          )
-      );
-    }
-
-    const bool readOnlyOption = option.form == "readonly";
-    std::unique_ptr<Node> control;
-    if (!readOnlyOption) {
-      schema_form::Context context{
-          .option = option,
-          .value = hasValue ? &current : nullptr,
-          .hasValue = hasValue,
-          .managed = managed,
-          .enabled = m_state.loaded,
-          .scale = scale,
-          .unit = option.unit,
-          .defaultLabel = "Default",
-          .placeholder = option.placeholder,
-          .stage = [stageValue, path = option.path](const nlohmann::json& value) { stageValue(path, value); },
-          .clear = [clearValue, path = option.path]() { clearValue(path); },
-      };
-      control = schema_form::buildControl(context);
-    }
-
-    const bool blockLayout = option.kind == schema::Kind::StringArray
-        || option.kind == schema::Kind::StringOrStringArray || option.kind == schema::Kind::Map;
-    if (!blockLayout && control != nullptr) {
-      actions->addChild(std::move(control));
-    }
-    if (blockLayout) {
-      auto header = ui::row(
-          {
-              .align = FlexAlign::Center,
-              .justify = FlexJustify::SpaceBetween,
-              .gap = Style::spaceXs * scale,
-              .paddingV = 2.0F * scale,
-              .minHeight = Style::controlHeight * scale,
-          },
-          std::move(copy), std::move(actions)
-      );
-      auto block = ui::column(
-          {
-              .align = FlexAlign::Stretch,
-              .gap = Style::spaceSm * scale,
-              .paddingV = 2.0F * scale,
-              .fillWidth = true,
-          },
-          std::move(header)
-      );
-      control->setFlexGrow(1.0F);
-      auto controlRow = ui::row(
-          {
-              .align = FlexAlign::Stretch,
-              .fillWidth = true,
-          },
-          std::move(control)
-      );
-      block->addChild(std::move(controlRow));
-      parent.addChild(std::move(block));
-    } else {
-      auto row = ui::row(
-          {
-              .align = FlexAlign::Center,
-              .justify = FlexJustify::SpaceBetween,
-              .gap = Style::spaceXs * scale,
-              .paddingV = 2.0F * scale,
-              .minHeight = Style::controlHeight * scale,
-          },
-          std::move(copy), std::move(actions)
-      );
-      parent.addChild(std::move(row));
-    }
+    pageTitleRow->addChild(std::move(hero));
   };
 
   if (m_reviewOpen) {
-    pageTitleRow->addChild(makeSectionTitle("check", "Review changes", scale));
+    setHero(
+        "check", "Review changes",
+        "Nothing has been written yet. Review the pending changes below before confirming."
+    );
     content->addChild(buildReviewPage(scale));
-  } else if (searching) {
-    std::string lastPage;
-    Flex* pageSection = nullptr;
-    std::string lastSection;
-    Flex* sectionCard = nullptr;
-    std::size_t matches = 0;
-    for (const backend::Page& page : m_state.pages) {
-      for (const schema::Option& option : m_state.catalog.options) {
-        if (option.page != page.id || !passesFilters(option)) {
-          continue;
-        }
-        if (lastPage != page.id) {
-          lastPage = page.id;
-          lastSection.clear();
-          sectionCard = nullptr;
-          auto section = ui::column(
-              {
-                  .align = FlexAlign::Stretch,
-                  .gap = Style::spaceSm * scale,
-                  .padding = Style::spaceLg * scale,
-                  .fill = clearColorSpec(),
-              },
-              makeSectionTitle(page.glyph, page.title, scale)
-          );
-          pageSection = section.get();
-          content->addChild(std::move(section));
-        }
-        if (pageSection == nullptr) {
-          continue;
-        }
-        if (lastSection != option.section) {
-          lastSection = option.section;
-          sectionCard = addSettingsCard(*pageSection, option.section, scale);
-        }
-        if (sectionCard != nullptr) {
-          addOptionRow(*sectionCard, option);
-          ++matches;
-        }
-      }
-    }
-    if (matches == 0) {
-      content->addChild(makeEmptyState(scale));
-    }
+  } else if (!m_searchQuery.empty() && !isContentSearchPage(m_activePage)) {
+    setHero(
+        "search", "Search results",
+        std::format("Settings matching \"{}\" across all pages.", m_searchQuery)
+    );
+    content->addChild(buildSearchPage(scale));
   } else {
-    const bool keybindsPage = m_activePage == "Keybinds";
-    const bool backupsPage = m_activePage == "Backups";
     const backend::Page* info = findPage(m_activePage);
     if (info != nullptr) {
-      pageTitleRow->addChild(makeSectionTitle(info->glyph, info->title, scale));
+      setHero(info->glyph, info->title, info->description);
     }
-    if (keybindsPage) {
-      const std::filesystem::path bindsPath = m_state.configPath.parent_path() / "binds.kdl";
-      std::error_code existsEc;
-      const bool bindsExists = std::filesystem::exists(bindsPath, existsEc) && !existsEc;
-      pageTitleRow->addChild(ui::spacer());
-      pageTitleRow->addChild(
-          ui::button(
-              {
-                  .text = displayPath(bindsPath),
-                  .glyph = "file-text",
-                  .fontSize = Style::fontSizeCaption * scale,
-                  .glyphSize = Style::fontSizeCaption * scale,
-                  .enabled = bindsExists,
-                  .variant = ButtonVariant::Outline,
-                  .tooltip = "Open keybinds file in editor",
-                  .minHeight = Style::controlHeightSm * scale,
-                  .paddingV = Style::spaceXs * scale,
-                  .paddingH = Style::spaceSm * scale,
-                  .styleRadius = Style::radiusMd,
-                  .styleRadiusScale = scale,
-                  .onClick =
-                      [this, bindsPath]() {
-                        const command::Result result =
-                            command::run({"gio", "open", bindsPath.string()}, std::chrono::milliseconds(1500));
-                        if (!result.ok()) {
-                          m_notice = "Could not open " + bindsPath.string() + " in the editor.";
-                          m_noticeError = true;
-                          requestRebuild();
-                        }
-                      },
-              }
-          )
-      );
-    }
-    std::vector<const schema::Option*> options;
-    for (const schema::Option& option : m_state.catalog.options) {
-      if (option.page == m_activePage && passesFilters(option)) {
-        options.push_back(&option);
-      }
-    }
-    std::vector<std::string> sections;
-    for (const schema::Option* option : options) {
-      if (std::ranges::find(sections, option->section) == sections.end()) {
-        sections.push_back(option->section);
-      }
-    }
-    auto& expanded = m_expandedSections[m_activePage];
-    if (!m_seededPages.contains(m_activePage)) {
-      m_seededPages.insert(m_activePage);
-      if (!sections.empty()) {
-        expanded.insert(sections.front());
-      }
-    }
-
-    if (!options.empty() || keybindsPage) {
-      auto sectionColumn = ui::column(
-          {
-              .align = FlexAlign::Stretch,
-              .gap = Style::spaceSm * scale,
-              .padding = Style::spaceLg * scale,
-              .fill = clearColorSpec(),
-          }
-      );
-      Flex* sectionColumnRaw = sectionColumn.get();
-      content->addChild(std::move(sectionColumn));
-      if (keybindsPage) {
-        auto addCard = ui::column(
-            {
-                .align = FlexAlign::Stretch,
-                .gap = Style::spaceSm * scale,
-                .configure =
-                    [scale](Flex& container) {
-                      container.setPadding(Style::spaceSm * scale, Style::spaceMd * scale);
-                      container.setCardStyle(scale, kCardFillOpacity);
-                    },
-            },
-            makeLabel("Add keybind", Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold)
-        );
-        auto addRow = ui::row(
-            {
-                .align = FlexAlign::Center,
-                .gap = Style::spaceSm * scale,
-                .fillWidth = true,
-            }
-        );
-        addRow->addChild(
-            ui::input(
-                {
-                    .value = m_newKeyChord,
-                    .placeholder = "Mod+B",
-                    .fontSize = Style::fontSizeCaption * scale,
-                    .controlHeight = Style::controlHeightSm * scale,
-                    .horizontalPadding = Style::spaceSm * scale,
-                    .width = 160.0F * scale,
-                    .height = Style::controlHeightSm * scale,
-                    .onChange = [this](const std::string& value) { m_newKeyChord = value; },
-                }
-            )
-        );
-        addRow->addChild(
-            ui::input(
-                {
-                    .value = m_newKeyAction,
-                    .placeholder = "spawn \"firefox\"",
-                    .fontSize = Style::fontSizeCaption * scale,
-                    .controlHeight = Style::controlHeightSm * scale,
-                    .horizontalPadding = Style::spaceSm * scale,
-                    .width = 340.0F * scale,
-                    .height = Style::controlHeightSm * scale,
-                    .flexGrow = 1.0F,
-                    .onChange = [this](const std::string& value) { m_newKeyAction = value; },
-                }
-            )
-        );
-        addRow->addChild(
-            ui::button(
-                {
-                    .text = "Add",
-                    .fontSize = Style::fontSizeCaption * scale,
-                    .variant = ButtonVariant::Primary,
-                    .minHeight = Style::controlHeightSm * scale,
-                    .paddingV = Style::spaceXs * scale,
-                    .paddingH = Style::spaceSm * scale,
-                    .styleRadius = Style::radiusMd,
-                    .styleRadiusScale = scale,
-                    .onClick =
-                        [this]() {
-                          if (m_newKeyChord.empty() || m_newKeyAction.empty()) {
-                            m_notice = "Enter both a key chord and an action.";
-                            m_noticeError = true;
-                            requestRebuild();
-                            return;
-                          }
-                          m_pending["keybind.new"] = nlohmann::json{
-                              {"chord", m_newKeyChord},
-                              {"action", m_newKeyAction},
-                          };
-                          m_newKeyChord.clear();
-                          m_newKeyAction.clear();
-                          m_notice = "Keybind staged. Review and press Apply.";
-                          m_noticeError = false;
-                          requestRebuild();
-                        },
-                }
-            )
-        );
-        addCard->addChild(std::move(addRow));
-        sectionColumnRaw->addChild(std::move(addCard));
-      }
-      for (const std::string& section : sections) {
-        Button* pill = nullptr;
-        groupJumpRow->addChild(
-            ui::button(
-                {
-                    .out = &pill,
-                    .text = section,
-                    .fontSize = Style::fontSizeCaption * scale,
-                    .variant = expanded.contains(section) ? ButtonVariant::Primary : ButtonVariant::Default,
-                    .styleRadius = Style::radiusMd,
-                    .styleRadiusScale = scale,
-                }
-            )
-        );
-        Flex* cardBody = addSettingsGroupCard(
-            *sectionColumnRaw, section, section, scale, expanded, pill, scroll.get()
-        );
-        for (const schema::Option* option : options) {
-          if (option->section == section) {
-            addOptionRow(*cardBody, *option);
-          }
-        }
-      }
-    } else if (backupsPage) {
+    if (m_activePage == "Overview") {
+      content->addChild(buildOverviewPage(scale));
+    } else if (m_activePage == "Displays") {
+      content->addChild(buildDisplaysPage(scale));
+    } else if (m_activePage == "Keybinds") {
+      content->addChild(buildKeybindsPage(scale));
+    } else if (m_activePage == "Autostart") {
+      content->addChild(buildAutostartPage(scale));
+    } else if (m_activePage == "KDL") {
+      content->addChild(buildRulesPage(scale));
+    } else if (m_activePage == "Gestures") {
+      content->addChild(buildGesturesPage(scale));
+    } else if (m_activePage == "Animations") {
+      content->addChild(buildAnimationsPage(scale));
+    } else if (m_activePage == "Backups") {
       content->addChild(buildBackupsPage(scale));
-    } else if (!keybindsPage) {
-      content->addChild(makeEmptyState(scale));
+    } else {
+      content->addChild(buildSchemaPage(scale));
     }
   }
 
+  niri_ui::hideEmptyRow(groupJumpRow.get());
   if (pageTitleRow->children().empty()) {
     pageTitleRow->setVisible(false);
     pageTitleRow->setParticipatesInLayout(false);
   }
-  if (groupJumpRow->children().empty()) {
-    groupJumpRow->setVisible(false);
-    groupJumpRow->setParticipatesInLayout(false);
-  }
+  m_pagePillRow = nullptr;
 
   contentColumn->addChild(std::move(pageTitleRow));
   contentColumn->addChild(std::move(groupJumpRow));
