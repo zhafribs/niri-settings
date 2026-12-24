@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -298,6 +299,28 @@ def _profile_already_applied(profile: dict[str, Any], outputs: list[dict[str, An
     return True
 
 
+def _refresh_niri_socket() -> None:
+    """Find niri's socket for services started before the session exported it."""
+    current = os.environ.get("NIRI_SOCKET", "")
+    if current and Path(current).exists():
+        return
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    candidates: list[tuple[float, Path]] = []
+    try:
+        for path in runtime.glob("niri.*.sock"):
+            try:
+                mode = path.stat().st_mode
+            except OSError:
+                continue
+            if stat.S_ISSOCK(mode):
+                candidates.append((path.stat().st_mtime, path))
+    except OSError:
+        return
+    if candidates:
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        os.environ["NIRI_SOCKET"] = str(candidates[0][1])
+
+
 def watch(
     config_path: Path, managed_path: Path, outputs_path: Path, persistent: bool = False
 ) -> int:
@@ -319,6 +342,7 @@ def watch(
         except (OSError, ValueError):
             pass
         while True:
+            _refresh_niri_socket()
             auto_profiles = [profile for profile in _load() if profile.get("auto")]
             if not auto_profiles:
                 if not persistent:
