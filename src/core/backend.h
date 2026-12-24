@@ -62,6 +62,29 @@ namespace backend {
     std::vector<std::string> shell;
   };
 
+  struct DisplayProfile {
+    std::string name;
+    std::string summary;
+    int outputs = 0;
+    bool matches = false;
+    bool autoUpdate = false;
+  };
+
+  struct CheckItem {
+    std::string severity;
+    std::string title;
+    std::string detail;
+    std::string fix;
+  };
+
+  struct CheckResult {
+    bool ok = false;
+    std::string error;
+    std::vector<CheckItem> items;
+    int errors = 0;
+    int warnings = 0;
+  };
+
   struct State {
     bool loaded = false;
     std::string error;
@@ -80,6 +103,7 @@ namespace backend {
     std::unordered_map<std::string, std::vector<RawRuleEntry>> rawInherited;
     AutostartState autostartManaged;
     AutostartState autostartInherited;
+    std::vector<DisplayProfile> displayProfiles;
     Colors colors;
     float uiScale = 1.0F;
   };
@@ -143,5 +167,18 @@ namespace backend {
   [[nodiscard]] std::vector<BackupInfo> listBackups();
   [[nodiscard]] ApplyResult restoreBackup(const std::filesystem::path& backup);
   [[nodiscard]] ApplyResult deleteBackup(const std::filesystem::path& backup);
+  [[nodiscard]] CheckResult check(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath
+  );
+  [[nodiscard]] ApplyResult saveDisplayProfile(
+      const std::filesystem::path& configPath, const std::filesystem::path& outputsPath,
+      const std::string& name, bool autoUpdate = false
+  );
+  [[nodiscard]] ApplyResult applyDisplayProfile(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& name
+  );
+  [[nodiscard]] ApplyResult deleteDisplayProfile(const std::string& name);
 
 } // namespace backend

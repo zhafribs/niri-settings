@@ -97,6 +97,7 @@ private:
   void ensureExpandedDefault(std::string_view pageId, std::string_view firstSection);
   [[nodiscard]] std::unique_ptr<Node> buildReviewPage(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildBackupsPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildCheckPage(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildOverviewPage(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildDisplaysPage(float scale);
   [[nodiscard]] std::unique_ptr<Node> buildKeybindsPage(float scale);
@@ -145,6 +146,10 @@ private:
   std::string m_keybindEditPath;
   std::string m_keybindDraftChord;
   std::string m_keybindDraftAction;
+  std::string m_keybindRecording;
+  std::string m_profileName;
+  std::string m_profilePendingDelete;
+  bool m_profileAuto = true;
   std::string m_rulesTab = "window-rule";
   bool m_ruleEditorOpen = false;
   bool m_ruleEditorNew = false;

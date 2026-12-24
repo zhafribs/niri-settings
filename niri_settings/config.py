@@ -698,6 +698,60 @@ def apply_managed(
     return True, message
 
 
+def output_config(path: Path) -> dict[str, dict[str, Any]]:
+    """Read per-output settings saved in outputs.kdl (fields Niri IPC omits)."""
+    result: dict[str, dict[str, Any]] = {}
+    if not path.exists():
+        return result
+    try:
+        nodes = kdl.parse(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return result
+    for node in nodes:
+        if node.name != "output" or not node.args:
+            continue
+        name = str(node.args[0])
+        fields: dict[str, Any] = {
+            "vrr": "off",
+            "backdrop_color": None,
+            "background_color": None,
+            "hot_corners": "inherit",
+        }
+        for child in node.children:
+            if child.name == "variable-refresh-rate":
+                on_demand = child.props.get("on-demand") is True or str(
+                    child.props.get("on-demand", "")
+                ).lower() == "true"
+                fields["vrr"] = "on-demand" if on_demand else "on"
+            elif child.name == "backdrop-color" and child.args:
+                fields["backdrop_color"] = str(child.args[0])
+            elif child.name == "background-color" and child.args:
+                fields["background_color"] = str(child.args[0])
+            elif child.name == "hot-corners":
+                corners = [c.name for c in child.children if c.name in (
+                    "off", "top-left", "top-right", "bottom-left", "bottom-right"
+                )]
+                if "off" in corners:
+                    fields["hot_corners"] = "off"
+                else:
+                    known = [c for c in corners if c != "off"]
+                    if len(known) == 4:
+                        fields["hot_corners"] = "all"
+                    elif len(known) == 1:
+                        fields["hot_corners"] = known[0]
+                    elif known:
+                        fields["hot_corners"] = ", ".join(known)
+            elif child.name == "layout":
+                for sub in child.children:
+                    if sub.name == "background-color" and sub.args:
+                        fields["background_color"] = str(sub.args[0])
+        result[name] = fields
+    return result
+
+
+HOT_CORNER_NAMES = ("top-left", "top-right", "bottom-left", "bottom-right")
+
+
 def apply_outputs(
     outputs_path: Path,
     outputs: list[dict[str, Any]],
@@ -722,8 +776,38 @@ def apply_outputs(
                     props={"x": int(output["x"]), "y": int(output["y"])},
                 )
             )
+        vrr = str(output.get("vrr") or "off").lower()
+        if vrr == "on":
+            children.append(kdl.Node("variable-refresh-rate"))
+        elif vrr == "on-demand":
+            children.append(kdl.Node("variable-refresh-rate", props={"on-demand": True}))
         if output.get("focus_at_startup"):
             children.append(kdl.Node("focus-at-startup"))
+        backdrop = str(output.get("backdrop_color") or "").strip()
+        if backdrop:
+            children.append(kdl.Node("backdrop-color", [backdrop]))
+        hot = str(output.get("hot_corners") or "inherit").strip().lower()
+        if hot and hot != "inherit":
+            corner_children: list[kdl.Node] = []
+            if hot == "off":
+                corner_children.append(kdl.Node("off"))
+            elif hot == "all":
+                corner_children.extend(kdl.Node(corner) for corner in HOT_CORNER_NAMES)
+            else:
+                for corner in hot.replace(";", ",").split(","):
+                    corner = corner.strip()
+                    if corner in HOT_CORNER_NAMES:
+                        corner_children.append(kdl.Node(corner))
+            if corner_children:
+                children.append(kdl.Node("hot-corners", children=corner_children))
+        background = str(output.get("background_color") or "").strip()
+        if background:
+            children.append(
+                kdl.Node(
+                    "layout",
+                    children=[kdl.Node("background-color", [background])],
+                )
+            )
         nodes.append(kdl.Node("output", [name], children=children))
     content = kdl.serialize_nodes(nodes)
     if not content:
@@ -784,6 +868,9 @@ def query_outputs() -> list[dict[str, Any]]:
         outputs.append(
             {
                 "name": name,
+                "make": str(data.get("make", "") or ""),
+                "model": str(data.get("model", "") or ""),
+                "serial": str(data.get("serial", "") or ""),
                 "description": " ".join(
                     part for part in [data.get("make", ""), data.get("model", ""), name] if part
                 ),
@@ -799,6 +886,22 @@ def query_outputs() -> list[dict[str, Any]]:
         )
     outputs.sort(key=lambda item: item["name"])
     return outputs
+
+
+def annotate_outputs(outputs: list[dict[str, Any]], outputs_path: Path) -> None:
+    """Merge saved outputs.kdl fields and startup flags into queried outputs."""
+    saved = output_config(outputs_path)
+    focus_flags = output_focus_flags(outputs_path)
+    for output in outputs:
+        fields = saved.get(str(output.get("name", "")), {})
+        for key, default in (
+            ("vrr", "off"),
+            ("backdrop_color", None),
+            ("background_color", None),
+            ("hot_corners", "inherit"),
+        ):
+            output[key] = fields.get(key, default)
+        output["focus_at_startup"] = focus_flags.get(str(output.get("name", "")), False)
 
 
 def transform_to_kdl(value: str) -> str:

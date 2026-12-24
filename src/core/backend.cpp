@@ -202,6 +202,24 @@ namespace backend {
         state.autostartManaged = parseAutostart(found->value("managed", nlohmann::json::object()));
         state.autostartInherited = parseAutostart(found->value("inherited", nlohmann::json::object()));
       }
+      if (const auto found = document.find("display_profiles");
+          found != document.end() && found->is_array()) {
+        for (const auto& entry : *found) {
+          if (!entry.is_object()) {
+            continue;
+          }
+          DisplayProfile profile;
+          profile.name = entry.value("name", "");
+          if (profile.name.empty()) {
+            continue;
+          }
+          profile.summary = entry.value("summary", "");
+          profile.outputs = entry.value("outputs", 0);
+          profile.matches = entry.value("matches", false);
+          profile.autoUpdate = entry.value("auto", false);
+          state.displayProfiles.push_back(std::move(profile));
+        }
+      }
       nlohmann::json schemaDocument = nlohmann::json::object();
       schemaDocument["options"] = document.value("options", nlohmann::json::array());
       schema::Result parsed = schema::parse(schemaDocument.dump());
@@ -395,6 +413,92 @@ namespace backend {
     ApplyResult out;
     std::string error;
     std::vector<std::string> args = {backendExecutable(), "--backend-backup-delete", backup.string()};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  CheckResult check(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath
+  ) {
+    CheckResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-check"};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const nlohmann::json document = runJson(args, std::chrono::seconds(25), error, false);
+    if (!document.is_object()) {
+      out.error = error.empty() ? "config check failed" : error;
+      return out;
+    }
+    out.ok = document.value("ok", false);
+    out.errors = document.value("errors", 0);
+    out.warnings = document.value("warnings", 0);
+    if (const auto items = document.find("items"); items != document.end() && items->is_array()) {
+      for (const auto& entry : *items) {
+        if (!entry.is_object()) {
+          continue;
+        }
+        CheckItem item;
+        item.severity = entry.value("severity", "warning");
+        item.title = entry.value("title", "");
+        item.detail = entry.value("detail", "");
+        item.fix = entry.value("fix", "");
+        if (!item.title.empty()) {
+          out.items.push_back(std::move(item));
+        }
+      }
+    }
+    if (!out.ok && out.error.empty()) {
+      out.error = document.value("message", "");
+    }
+    return out;
+  }
+
+  ApplyResult saveDisplayProfile(
+      const std::filesystem::path& configPath, const std::filesystem::path& outputsPath,
+      const std::string& name, bool autoUpdate
+  ) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {
+        backendExecutable(), "--backend-profile-save", name,
+        "--config", configPath.string(), "--outputs", outputsPath.string()
+    };
+    if (autoUpdate) {
+      args.push_back("--backend-profile-auto");
+    }
+    const nlohmann::json document = runJson(args, std::chrono::seconds(15), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  ApplyResult applyDisplayProfile(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& name
+  ) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {
+        backendExecutable(), "--backend-profile-apply", name
+    };
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const nlohmann::json document = runJson(args, std::chrono::seconds(35), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  ApplyResult deleteDisplayProfile(const std::string& name) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {
+        backendExecutable(), "--backend-profile-delete", name
+    };
     const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
     out.ok = document.value("ok", false);
     out.message = document.value("message", error);

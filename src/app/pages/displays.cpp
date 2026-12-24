@@ -1,4 +1,5 @@
 #include "app/window_internal.h"
+#include "app/schema_form.h"
 
 #include "render/scene/input_area.h"
 
@@ -479,6 +480,324 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(float scale) {
   }
   arrangement->addChild(std::move(canvas));
 
+  {
+    auto profilesHeader = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .wrap = true,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        },
+        ui::glyph(
+            {
+                .glyph = "device-desktop",
+                .glyphSize = Style::fontSizeTitle * scale,
+                .color = colorSpecFromRole(ColorRole::Primary),
+            }
+        ),
+        makeLabel("Display profiles", Style::fontSizeTitle * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold),
+        makeBadge(
+            std::format("{}", m_state.displayProfiles.size()),
+            colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.55F),
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+        ),
+        makeLabel(
+            "Save a setup for this set of monitors and apply it again later.",
+            Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+    Flex* profiles = addCollapsibleSectionWithHeader(
+        *page, m_pagePillRow, std::move(profilesHeader), "Profiles", "profiles", expanded, scale
+    );
+    auto saveRow = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .wrap = true,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        }
+    );
+    saveRow->addChild(
+        ui::input(
+            {
+                .value = m_profileName,
+                .placeholder = "Profile name (e.g. Desk)",
+                .fontSize = Style::fontSizeCaption * scale,
+                .controlHeight = Style::controlHeightSm * scale,
+                .horizontalPadding = Style::spaceSm * scale,
+                .clearButtonEnabled = true,
+                .width = 260.0F * scale,
+                .height = Style::controlHeightSm * scale,
+                .onChange = [this](const std::string& value) { m_profileName = value; },
+            }
+        )
+    );
+    saveRow->addChild(
+        ui::row(
+            {
+                .align = FlexAlign::Center,
+                .gap = Style::spaceXs * scale,
+            },
+            makeLabel("Auto-switch", Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)),
+            ui::toggle(
+                {
+                    .checked = m_profileAuto,
+                    .scale = scale,
+                    .onChange = [this](bool value) { m_profileAuto = value; },
+                }
+            )
+        )
+    );
+    saveRow->addChild(
+        ui::button(
+            {
+                .text = "Save current display setup",
+                .glyph = "plus",
+                .fontSize = Style::fontSizeCaption * scale,
+                .glyphSize = Style::fontSizeCaption * scale,
+                .variant = ButtonVariant::Primary,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick =
+                    [this]() {
+                      if (hasPendingChanges() || !m_trialId.empty()) {
+                        m_notice = "Apply or discard pending display edits before saving a profile.";
+                        m_noticeError = true;
+                        requestRebuild();
+                        return;
+                      }
+                      const std::string name = trim(m_profileName);
+                      if (name.empty()) {
+                        m_notice = "Enter a profile name first.";
+                        m_noticeError = true;
+                        requestRebuild();
+                        return;
+                      }
+                      const backend::ApplyResult result = backend::saveDisplayProfile(
+                          m_state.configPath, m_state.outputsPath, name, m_profileAuto
+                      );
+                      if (!result.ok) {
+                        m_notice = result.message.empty() ? "Could not save the display profile." : result.message;
+                        m_noticeError = true;
+                        requestRebuild();
+                        return;
+                      }
+                      m_profileName.clear();
+                      m_profilePendingDelete.clear();
+                      m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+                      m_notice = result.message;
+                      m_noticeError = false;
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+    profiles->addChild(std::move(saveRow));
+
+    if (m_state.displayProfiles.empty()) {
+      profiles->addChild(
+          makeLabel(
+              "No display profiles saved yet. Connect the displays for a setup, then save it here.",
+              Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+          )
+      );
+    } else {
+      for (const backend::DisplayProfile& profile : m_state.displayProfiles) {
+        auto row = ui::row(
+            {
+                .align = FlexAlign::Center,
+                .wrap = true,
+                .gap = Style::spaceSm * scale,
+                .padding = Style::spaceSm * scale,
+                .fill = colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.22F),
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.26F),
+                .borderWidth = Style::borderWidth,
+                .fillWidth = true,
+            }
+        );
+        auto copy = ui::column(
+            {
+                .align = FlexAlign::Stretch,
+                .gap = 2.0F * scale,
+                .flexGrow = 1.0F,
+            },
+            makeLabel(
+                profile.name, Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+            ),
+            makeLabel(
+                profile.summary, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+            )
+        );
+        auto badges = ui::row(
+            {
+                .align = FlexAlign::Center,
+                .wrap = true,
+                .gap = Style::spaceXs * scale,
+            },
+            makeBadge(
+                profile.matches ? "Connected displays match" : "Different displays",
+                colorSpecFromRole(
+                    profile.matches ? ColorRole::PrimaryContainer : ColorRole::SurfaceContainerHighest, 0.4F
+                ),
+                colorSpecFromRole(
+                    profile.matches ? ColorRole::OnPrimaryContainer : ColorRole::OnSurfaceVariant
+                ), scale
+            )
+        );
+        if (profile.autoUpdate) {
+          badges->addChild(
+              makeBadge(
+                  "Auto", colorSpecFromRole(ColorRole::Secondary, 0.16F),
+                  colorSpecFromRole(ColorRole::Secondary), scale
+              )
+          );
+        }
+        copy->addChild(std::move(badges));
+        row->addChild(std::move(copy));
+        auto actions = ui::row(
+            {
+                .align = FlexAlign::Center,
+                .gap = Style::spaceXs * scale,
+            }
+        );
+        actions->addChild(
+            ui::button(
+                {
+                    .text = "Apply",
+                    .fontSize = Style::fontSizeCaption * scale,
+                    .enabled = profile.matches && m_state.loaded,
+                    .variant = ButtonVariant::Primary,
+                    .tooltip = profile.matches
+                        ? "Apply this display profile"
+                        : "Connect the displays this profile was saved for",
+                    .minHeight = Style::controlHeightSm * scale,
+                    .paddingV = Style::spaceXs * scale,
+                    .paddingH = Style::spaceSm * scale,
+                    .styleRadius = Style::radiusMd,
+                    .styleRadiusScale = scale,
+                    .onClick =
+                        [this, name = profile.name]() {
+                          if (hasPendingChanges() || !m_trialId.empty()) {
+                            m_notice = "Apply or discard pending display edits before applying a profile.";
+                            m_noticeError = true;
+                            requestRebuild();
+                            return;
+                          }
+                          const backend::ApplyResult result = backend::applyDisplayProfile(
+                              m_state.configPath, m_state.managedPath, m_state.outputsPath, name
+                          );
+                          if (!result.ok) {
+                            m_notice = result.message.empty()
+                                ? "Could not apply the display profile."
+                                : result.message;
+                            m_noticeError = true;
+                            requestRebuild();
+                            return;
+                          }
+                          m_state = backend::query(
+                              m_state.configPath, m_state.managedPath, m_state.outputsPath
+                          );
+                          m_notice = result.message;
+                          m_noticeError = false;
+                          requestRebuild();
+                        },
+                }
+            )
+        );
+        if (m_profilePendingDelete == profile.name) {
+          actions->addChild(
+              ui::button(
+                  {
+                      .text = "Confirm delete",
+                      .fontSize = Style::fontSizeCaption * scale,
+                      .variant = ButtonVariant::Secondary,
+                      .minHeight = Style::controlHeightSm * scale,
+                      .paddingV = Style::spaceXs * scale,
+                      .paddingH = Style::spaceSm * scale,
+                      .styleRadius = Style::radiusMd,
+                      .styleRadiusScale = scale,
+                      .onClick =
+                          [this, name = profile.name]() {
+                            const backend::ApplyResult result = backend::deleteDisplayProfile(name);
+                            m_profilePendingDelete.clear();
+                            if (!result.ok) {
+                              m_notice = result.message.empty()
+                                  ? "Could not delete the display profile."
+                                  : result.message;
+                              m_noticeError = true;
+                              requestRebuild();
+                              return;
+                            }
+                            m_state = backend::query(
+                                m_state.configPath, m_state.managedPath, m_state.outputsPath
+                            );
+                            m_notice = result.message;
+                            m_noticeError = false;
+                            requestRebuild();
+                          },
+                  }
+              )
+          );
+          actions->addChild(
+              ui::button(
+                  {
+                      .text = "Cancel",
+                      .fontSize = Style::fontSizeCaption * scale,
+                      .variant = ButtonVariant::Ghost,
+                      .minHeight = Style::controlHeightSm * scale,
+                      .paddingV = Style::spaceXs * scale,
+                      .paddingH = Style::spaceSm * scale,
+                      .styleRadius = Style::radiusMd,
+                      .styleRadiusScale = scale,
+                      .onClick =
+                          [this]() {
+                            m_profilePendingDelete.clear();
+                            requestRebuild();
+                          },
+                  }
+              )
+          );
+        } else {
+          actions->addChild(
+              ui::button(
+                  {
+                      .glyph = "trash",
+                      .glyphSize = Style::fontSizeBody * scale,
+                      .variant = ButtonVariant::Ghost,
+                      .tooltip = "Delete display profile",
+                      .minWidth = Style::controlHeightSm * scale,
+                      .minHeight = Style::controlHeightSm * scale,
+                      .padding = Style::spaceXs * scale,
+                      .styleRadius = Style::radiusMd,
+                      .styleRadiusScale = scale,
+                      .onClick =
+                          [this, name = profile.name]() {
+                            m_profilePendingDelete = name;
+                            requestRebuild();
+                          },
+                  }
+              )
+          );
+        }
+        row->addChild(std::move(actions));
+        profiles->addChild(std::move(row));
+      }
+    }
+    profiles->addChild(
+        makeLabel(
+            "Profiles remember resolution, scale, rotation, position, VRR, colors, hot corners and startup "
+            "focus for the connected display set. Apply unlocks when the same monitors are connected; "
+            "Auto-switch applies the profile when that set is plugged in or unplugged.",
+            Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+  }
+
   if (outputs.empty()) {
     addNoticeCard(
         *page, "No outputs reported",
@@ -909,6 +1228,51 @@ std::unique_ptr<Node> SettingsWindow::buildDisplaysPage(float scale) {
           *picture, "Position", "Location in the desktop layout, in pixels.", std::move(positionRow)
       );
     }
+
+    const auto addSchemaRow = [&](Flex& group, std::string_view field, std::string_view title,
+                                  std::string_view description) {
+      const auto found = output.options.find(std::string(field));
+      if (found == output.options.end() || found->second == nullptr) {
+        return;
+      }
+      const schema::Option& option = *found->second;
+      auto [value, hasValue] = resolveOptionValue(option);
+      schema_form::Context context{
+          .option = option,
+          .value = &value,
+          .hasValue = hasValue,
+          .managed = isOptionManaged(option),
+          .enabled = m_state.loaded,
+          .scale = scale,
+          .unit = option.unit,
+          .placeholder = option.placeholder,
+          .stage =
+              [stageField, name = output.name, field = std::string(field)](const nlohmann::json& next) {
+                stageField(name, field, next);
+              },
+          .clear =
+              [stageField, name = output.name, field = std::string(field)]() {
+                stageField(name, field, "");
+              },
+      };
+      addControlRow(group, title, description, schema_form::buildControl(context));
+    };
+
+    Flex* features = addGroup(
+        "Display features", "Adaptive sync for this output."
+    );
+    addSchemaRow(*features, "vrr", "Variable refresh rate",
+                 "Adaptive sync mode: off, always on, or on demand for VRR window rules.");
+
+    Flex* extras = addGroup(
+        "Colors and corners", "Per-output overview colors and hot-corner overrides."
+    );
+    addSchemaRow(*extras, "backdrop_color", "Backdrop color",
+                 "Color behind workspaces and the overview for this output.");
+    addSchemaRow(*extras, "background_color", "Background color",
+                 "Workspace background color for this output.");
+    addSchemaRow(*extras, "hot_corners", "Hot corners",
+                 "Override the global hot corners for this output.");
 
     Flex* startup = addGroup("Startup", "How this output behaves when Niri starts.");
     auto focusRow = ui::row(

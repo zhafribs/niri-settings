@@ -1,5 +1,7 @@
 #include "app/window_internal.h"
 
+#include <unordered_map>
+
 using namespace niri_ui;
 
 namespace {
@@ -62,6 +64,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
     bool stagedRemove = false;
     bool stagedEdit = false;
     bool editing = false;
+    bool conflict = false;
   };
 
   std::vector<Entry> entries;
@@ -106,6 +109,31 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
       categories.push_back(entry.category);
     }
     entries.push_back(std::move(entry));
+  }
+
+  std::string pendingNewChord;
+  if (const auto stagedNew = m_pending.find("keybind.new");
+      stagedNew != m_pending.end() && stagedNew->second.is_object()) {
+    pendingNewChord = stagedNew->second.value("chord", std::string{});
+  }
+  std::unordered_map<std::string, std::size_t> chordCounts;
+  for (const Entry& entry : entries) {
+    if (!entry.stagedRemove) {
+      ++chordCounts[entry.chord];
+    }
+  }
+  if (!pendingNewChord.empty()) {
+    ++chordCounts[pendingNewChord];
+  }
+  std::size_t conflictChords = 0;
+  for (const auto& [chord, count] : chordCounts) {
+    (void)chord;
+    if (count > 1) {
+      ++conflictChords;
+    }
+  }
+  for (Entry& entry : entries) {
+    entry.conflict = !entry.stagedRemove && chordCounts[entry.chord] > 1;
   }
 
   const auto matchesQuery = [this](const Entry& entry) {
@@ -156,6 +184,14 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
         makeBadge(
             std::format("{} categor{}", categories.size(), categories.size() == 1 ? "y" : "ies"),
             colorSpecFromRole(ColorRole::Primary, 0.16F), colorSpecFromRole(ColorRole::Primary), scale
+        )
+    );
+  }
+  if (conflictChords > 0) {
+    summary->addChild(
+        makeBadge(
+            std::format("{} chord conflict{}", conflictChords, conflictChords == 1 ? "" : "s"),
+            colorSpecFromRole(ColorRole::ErrorContainer, 0.4F), colorSpecFromRole(ColorRole::Error), scale
         )
     );
   }
@@ -245,6 +281,32 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
         )
     );
     editRow->addChild(
+        ui::button(
+            {
+                .text = m_keybindRecording == "edit" ? "Press keys…" : "Record",
+                .glyph = "keyboard",
+                .fontSize = Style::fontSizeCaption * scale,
+                .glyphSize = Style::fontSizeCaption * scale,
+                .variant = m_keybindRecording == "edit" ? ButtonVariant::Primary : ButtonVariant::Outline,
+                .tooltip = "Record a key combination from the keyboard",
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick =
+                    [this]() {
+                      m_keybindRecording = m_keybindRecording == "edit" ? std::string{} : std::string{"edit"};
+                      m_notice = m_keybindRecording.empty()
+                          ? std::string{}
+                          : "Press the key combination now. Escape cancels recording.";
+                      m_noticeError = false;
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+    editRow->addChild(
         ui::input(
             {
                 .value = m_keybindDraftAction,
@@ -285,6 +347,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                       m_keybindEditPath.clear();
                       m_keybindDraftChord.clear();
                       m_keybindDraftAction.clear();
+                      m_keybindRecording.clear();
                       m_notice = "Keybind edit staged. Review and press Apply.";
                       m_noticeError = false;
                       requestRebuild();
@@ -308,6 +371,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                       m_keybindEditPath.clear();
                       m_keybindDraftChord.clear();
                       m_keybindDraftAction.clear();
+                      m_keybindRecording.clear();
                       requestRebuild();
                     },
             }
@@ -356,6 +420,14 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
             colorSpecFromRole(ColorRole::OnSurfaceVariant)
         )
     );
+    if (!pendingNewChord.empty() && chordCounts[pendingNewChord] > 1) {
+      stagedRow->addChild(
+          makeBadge(
+              "Conflict", colorSpecFromRole(ColorRole::ErrorContainer, 0.4F),
+              colorSpecFromRole(ColorRole::Error), scale
+          )
+      );
+    }
     stagedRow->addChild(ui::spacer());
     stagedRow->addChild(
         ui::button(
@@ -403,6 +475,32 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
       )
   );
   addRow->addChild(
+      ui::button(
+          {
+              .text = m_keybindRecording == "new" ? "Press keys…" : "Record",
+              .glyph = "keyboard",
+              .fontSize = Style::fontSizeCaption * scale,
+              .glyphSize = Style::fontSizeCaption * scale,
+              .variant = m_keybindRecording == "new" ? ButtonVariant::Primary : ButtonVariant::Outline,
+              .tooltip = "Record a key combination from the keyboard",
+              .minHeight = Style::controlHeightSm * scale,
+              .paddingV = Style::spaceXs * scale,
+              .paddingH = Style::spaceSm * scale,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+              .onClick =
+                  [this]() {
+                    m_keybindRecording = m_keybindRecording == "new" ? std::string{} : std::string{"new"};
+                    m_notice = m_keybindRecording.empty()
+                        ? std::string{}
+                        : "Press the key combination now. Escape cancels recording.";
+                    m_noticeError = false;
+                    requestRebuild();
+                  },
+          }
+      )
+  );
+  addRow->addChild(
       ui::input(
           {
               .value = m_newKeyAction,
@@ -445,6 +543,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                     };
                     m_newKeyChord.clear();
                     m_newKeyAction.clear();
+                    m_keybindRecording.clear();
                     m_notice = "Keybind staged. Review and press Apply.";
                     m_noticeError = false;
                     requestRebuild();
@@ -564,6 +663,14 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
         action->setEllipsize(TextEllipsize::End);
         titleRow->addChild(std::move(action));
       }
+      if (entry.conflict) {
+        titleRow->addChild(
+            makeBadge(
+                "Conflict", colorSpecFromRole(ColorRole::ErrorContainer, 0.4F),
+                colorSpecFromRole(ColorRole::Error), scale
+            )
+        );
+      }
       if (entry.stagedRemove) {
         titleRow->addChild(
             makeBadge(
@@ -646,6 +753,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                           m_keybindEditPath = path;
                           m_keybindDraftChord = chord;
                           m_keybindDraftAction = action;
+                          m_keybindRecording.clear();
                           requestRebuild();
                         },
                 }

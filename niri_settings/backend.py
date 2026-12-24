@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, kdl
+from . import profiles as display_profiles
 from .schema import SETTINGS, Setting
 
 PAGE_META = [
@@ -26,6 +27,7 @@ PAGE_META = [
     ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands", "Configuration"),
     ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks", "System"),
     ("System", "System", "settings", "Environment variables and debug options", "System"),
+    ("Check", "Check", "check", "Missing programs, duplicate shortcuts, include problems and config validation", "System"),
     ("Backups", "Backups", "history", "Restore or delete timestamped configuration backups", "System"),
 ]
 TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
@@ -324,6 +326,63 @@ def display_options(outputs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
                 "form": "display",
             }
         )
+        extra_options = [
+            (
+                "vrr",
+                "Variable refresh rate",
+                "enum",
+                ["off", "on", "on-demand"],
+                "off",
+                "Adaptive sync: off, always on, or on demand for VRR window rules.",
+            ),
+            (
+                "backdrop_color",
+                "Backdrop color",
+                "color",
+                None,
+                None,
+                "Color behind workspaces and the overview for this output.",
+            ),
+            (
+                "background_color",
+                "Background color",
+                "color",
+                None,
+                None,
+                "Workspace background color for this output.",
+            ),
+            (
+                "hot_corners",
+                "Hot corners",
+                "enum",
+                ["inherit", "off", "all", "top-left", "top-right", "bottom-left", "bottom-right"],
+                "inherit",
+                "Override the global hot corners for this output.",
+            ),
+        ]
+        for field, label, type_name, choices, default, description in extra_options:
+            option: dict[str, Any] = {
+                "path": f"{prefix}.{field}",
+                "type": type_name,
+                "has_default": default is not None,
+                "page": "Displays",
+                "section": section,
+                "label": label,
+                "description": description,
+                "niri_kind": "optional_color" if type_name == "color" else type_name,
+                "form": "display",
+            }
+            if default is not None:
+                option["default"] = default
+            if choices is not None:
+                option["values"] = list(choices)
+            if type_name == "color":
+                option["placeholder"] = "#rrggbb"
+            options.append(option)
+            values_value = output.get(field, default)
+            if field == "backdrop_color" or field == "background_color":
+                values_value = values_value or None
+            values[f"{prefix}.{field}"] = values_value
         values[f"{prefix}.focus_at_startup"] = bool(output.get("focus_at_startup", False))
     return options, values
 
@@ -577,9 +636,7 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         values[key] = action
 
     outputs = config.query_outputs()
-    focus_flags = config.output_focus_flags(outputs_path)
-    for output in outputs:
-        output["focus_at_startup"] = focus_flags.get(output["name"], False)
+    config.annotate_outputs(outputs, outputs_path)
     dis_options, dis_values = display_options(outputs)
     options.extend(dis_options)
     values.update(dis_values)
@@ -595,6 +652,10 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
     }
     raw_inherited = raw_inherited_rules(config_path, managed_path)
     raw_blocks = raw_managed_blocks(state.managed_nodes)
+
+    profile_list = display_profiles.list_profiles(config_path, outputs_path, outputs)
+    if any(profile.get("auto") for profile in profile_list):
+        display_profiles.ensure_watcher(config_path, managed_path, outputs_path)
 
     return {
         "pages": pages,
@@ -613,6 +674,7 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         "autostart": autostart,
         "colors": colors_json(),
         "ui_scale": noctalia_ui_scale(),
+        "display_profiles": profile_list,
     }
 
 
@@ -625,9 +687,7 @@ def backend_apply(
     merged = copy.deepcopy(state.managed)
     raw = dict(state.raw_managed)
     outputs = config.query_outputs()
-    focus_flags = config.output_focus_flags(outputs_path)
-    for output in outputs:
-        output["focus_at_startup"] = focus_flags.get(output["name"], False)
+    config.annotate_outputs(outputs, outputs_path)
     outputs_dirty = False
     by_key = {setting.key: setting for setting in SETTINGS}
     pending = payload.get("values")
@@ -667,6 +727,9 @@ def backend_apply(
             if target is None:
                 continue
             if value is None:
+                if field in ("backdrop_color", "background_color"):
+                    target[field] = None
+                    outputs_dirty = True
                 continue
             if field in ("enabled", "focus_at_startup"):
                 target[field] = bool(value)
@@ -674,6 +737,9 @@ def backend_apply(
                 target[field] = float(value)
             elif field in ("x", "y"):
                 target[field] = int(value)
+            elif field in ("backdrop_color", "background_color"):
+                text = str(value).strip()
+                target[field] = text or None
             else:
                 target[field] = str(value)
             outputs_dirty = True
@@ -926,6 +992,13 @@ def backend_trial_outcome(trial_id: str) -> dict[str, Any]:
 
 def backend_backups() -> list[dict[str, Any]]:
     return config.list_backups()
+
+
+def backend_check(config_path: Path, managed_path: Path, outputs_path: Path) -> dict[str, Any]:
+    from . import check
+
+    items = check.run_checks(config_path, managed_path, outputs_path)
+    return {"ok": True, "items": items, **check.summary(items)}
 
 
 def _reload_niri() -> str:

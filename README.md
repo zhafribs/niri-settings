@@ -66,10 +66,11 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Gestures | Visual clickable hot-corner desktop preview plus drag-and-drop edge scroll/workspace switch and recent-windows (MRU) settings |
 | Animations | Global on/off and slowdown, motion style presets (Snappy/Balanced/Expressive/Niri defaults) and per-animation duration/curve editors with raw spring fallback |
 | System | Environment variables (`KEY=VALUE` list editor) and debug options (Debug section hidden until Advanced) |
-| Displays | Draggable arrangement canvas with edge snapping, per-output picture/startup cards, mode Auto max, scale, rotation, position steppers, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category with chord badges; search, inline edit card, staged remove/undo, staged add card, validation on Apply; file button opens with GIO |
+| Displays | Draggable arrangement canvas with edge snapping, per-output picture/startup cards, mode Auto max, scale, rotation, position steppers, focus-at-startup, variable refresh rate (off/on/on-demand), backdrop/background colors, per-output hot corners, and saved display profiles keyed by connected monitor set; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category with chord badges; search, shortcut recorder (Record / Escape cancels), duplicate-chord conflict badges, inline edit card, staged remove/undo, staged add card, validation on Apply; file button opens with GIO |
 | Autostart | Separate managed command and shell-command lists with inherited entries, drag reorder, delete and add inputs; writes `spawn-at-startup` / `spawn-sh-at-startup` nodes |
 | Rules & KDL | Tabbed Window rules / Layer rules / Workspaces page with managed block cards (edit via multiline KDL editor, duplicate, reorder, delete), inherited rules from config.kdl with Copy to managed |
+| Check | Read-only checks: `niri validate` result, managed/outputs/binds include problems, unloaded `.kdl` files, duplicate keybind chords, and missing programs referenced by keybinds or startup commands, each with a fix hint |
 | Backups | Timestamped snapshots of managed/outputs/keybind files; search, restore or two-step delete |
 
 The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
@@ -104,6 +105,7 @@ Backend/CLI checks:
 ```sh
 PYTHONPATH="$PWD" python3 -m niri_settings --self-test
 PYTHONPATH="$PWD" python3 -m niri_settings --list-settings
+PYTHONPATH="$PWD" python3 -m niri_settings --check        # add --json for machine output
 ```
 
 CLI options:
@@ -126,7 +128,11 @@ The Displays page queries `niri msg --json outputs` and edits output blocks dire
 include "outputs.kdl" optional=true
 ```
 
-The arrangement canvas shows logical output sizes and supports drag-to-move with edge snapping; the selected output is highlighted across the page. Per-output cards expose `Enabled`, mode/refresh (with **Auto max** for the highest refresh at the current resolution), scale, rotation/flip, position steppers and focus-at-startup. The app writes output blocks, reloads Niri's configuration, and then runs the `nixos-btw` helper `niri-output-save` to copy the live output state into the shared per-machine `outputs.local.toml` (used by Umbriel and Niri Displays). Live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
+The arrangement canvas shows logical output sizes and supports drag-to-move with edge snapping; the selected output is highlighted across the page. Per-output cards expose `Enabled`, mode/refresh (with **Auto max** for the highest refresh at the current resolution), scale, rotation/flip, position steppers, focus-at-startup, variable refresh rate (off/on/on-demand), backdrop/background colors and per-output hot corners. **Display profiles** save the current setup under a name; Apply is enabled when the same set of monitors (matched by make/model/serial when available, else connector) is connected. Profiles saved with **Auto-switch** enabled are applied by a small detached watcher when that monitor set is plugged in or unplugged (it starts when the app opens and exits after the last auto profile is removed). The app writes output blocks, reloads Niri's configuration, and then runs the `nixos-btw` helper `niri-output-save` to copy the live output state into the shared per-machine `outputs.local.toml` (used by Umbriel and Niri Displays). Live Niri IPC changes (`niri msg output`) are not used, so values persist across reloads and restarts.
+
+## Check
+
+The **Check** page (and `python3 -m niri_settings --check [--json]`, exit status 1 on errors) runs read-only diagnostics: `niri validate` on `config.kdl`, include problems for the managed file, `binds.kdl` and `outputs.kdl`, unloaded sibling `.kdl` files, duplicate keybind chords, and programs referenced by `spawn`/`spawn-sh`/`spawn-at-startup` that are missing from `PATH`. Each finding includes a fix hint. No files are changed from this page.
 
 ## Notes
 

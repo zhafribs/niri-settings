@@ -21,6 +21,7 @@ subdir('vendor/noctalia-ui')
 nlohmann_dep = dependency('nlohmann_json')
 glib_dep = dependency('glib-2.0')
 gio_dep = dependency('gio-2.0')
+xkbcommon_dep = dependency('xkbcommon')
 
 app_cpp_args = [
   '-Wno-missing-field-initializers',
@@ -45,6 +46,7 @@ app_sources = files(
   'src/app/pages/rules.cpp',
   'src/app/pages/gestures.cpp',
   'src/app/pages/animations.cpp',
+  'src/app/pages/check.cpp',
   'src/core/backend.cpp',
   'src/core/command.cpp',
   'src/core/file_io.cpp',
@@ -57,6 +59,7 @@ app_deps = [
   nlohmann_dep,
   glib_dep,
   gio_dep,
+  xkbcommon_dep,
 ]
 
 executable(

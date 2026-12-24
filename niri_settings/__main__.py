@@ -274,6 +274,94 @@ binds {
                 {"values": {"autostart": {"command": ["'"], "shell": []}}},
             )
             assert not rejected_auto["ok"]
+
+            outputs_path.write_text(
+                'output "DP-1" {\n'
+                '    mode "1920x1080@60.000"\n'
+                "    variable-refresh-rate on-demand=true\n"
+                '    backdrop-color "#001122"\n'
+                "    hot-corners {\n"
+                "        top-left\n"
+                "        bottom-right\n"
+                "    }\n"
+                "    layout {\n"
+                '        background-color "#003366"\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            saved_output = config.output_config(outputs_path)["DP-1"]
+            assert saved_output["vrr"] == "on-demand"
+            assert saved_output["backdrop_color"] == "#001122"
+            assert saved_output["background_color"] == "#003366"
+            assert saved_output["hot_corners"] == "top-left, bottom-right"
+            ok, error = config.apply_outputs(
+                outputs_path,
+                [
+                    {
+                        "name": "DP-1",
+                        "enabled": True,
+                        "mode": "1920x1080@60.000",
+                        "scale": 1.0,
+                        "transform": "normal",
+                        "x": 0,
+                        "y": 0,
+                        "focus_at_startup": False,
+                        "vrr": "on",
+                        "backdrop_color": "#001122",
+                        "background_color": "#003366",
+                        "hot_corners": "all",
+                    }
+                ],
+                reload_niri=False,
+            )
+            assert ok, error
+            output_text = outputs_path.read_text(encoding="utf-8")
+            assert "variable-refresh-rate" in output_text
+            assert 'backdrop-color "#001122"' in output_text
+            assert 'background-color "#003366"' in output_text
+            assert "top-left" in output_text and "bottom-right" in output_text
+
+            fake_niri.write_text(
+                "#!/bin/sh\n"
+                'if [ "$1" = "--version" ]; then echo "niri 26.04 (test)"; exit 0; fi\n'
+                'if [ "$1" = "validate" ]; then exit 0; fi\n'
+                'if [ "$1" = "msg" ] && [ "$2" = "--json" ] && [ "$3" = "outputs" ]; then\n'
+                "  echo '{\"DP-1\":{\"make\":\"Test\",\"model\":\"Panel\",\"serial\":\"ABC\",\"current_mode\":0,"
+                "\"modes\":[{\"width\":1920,\"height\":1080,\"refresh_rate\":60000}],"
+                "\"logical\":{\"x\":0,\"y\":0,\"scale\":1.0,\"transform\":\"Normal\"}}}'\n"
+                "  exit 0\n"
+                "fi\n"
+                'if [ "$1" = "msg" ] && [ "$2" = "action" ]; then exit 0; fi\n'
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            fake_niri.chmod(0o755)
+            from . import profiles
+
+            saved_profile = profiles.save_profile(config_path, outputs_path, "Desk")
+            assert saved_profile["ok"], saved_profile
+            listed_profiles = profiles.list_profiles(config_path, outputs_path)
+            assert len(listed_profiles) == 1
+            assert listed_profiles[0]["name"] == "Desk"
+            assert listed_profiles[0]["matches"] is True
+            applied_profile = profiles.apply_profile(config_path, managed_path, outputs_path, "Desk")
+            assert applied_profile["ok"], applied_profile
+            assert "variable-refresh-rate" in outputs_path.read_text(encoding="utf-8")
+            assert profiles.delete_profile("Desk")["ok"]
+            assert profiles.list_profiles(config_path, outputs_path) == []
+
+            binds_path.write_text(
+                'binds {\n'
+                '    Mod+A { spawn "kitty"; }\n'
+                '    Mod+A { spawn "missing-program-xyz"; }\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            checked = backend.backend_check(config_path, managed_path, outputs_path)
+            titles = " | ".join(item["title"] for item in checked["items"])
+            assert "Duplicate keybind chord: Mod+A" in titles, titles
+            assert "Program not found: missing-program-xyz" in titles, titles
         finally:
             if old_state is None:
                 os.environ.pop("XDG_STATE_HOME", None)
@@ -299,9 +387,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--managed", type=Path, default=default_managed, help="Managed niri-settings.kdl path")
     parser.add_argument("--outputs", type=Path, default=default_outputs, help="Live outputs.kdl path")
     parser.add_argument("--list-settings", action="store_true", help="Print every supported Niri setting and exit")
-    parser.add_argument("--json", action="store_true", help="With --list-settings, emit JSON")
+    parser.add_argument("--json", action="store_true", help="With --list-settings or --check, emit JSON")
     parser.add_argument("--self-test", action="store_true", help="Run built-in checks without opening the GUI")
+    parser.add_argument("--check", action="store_true", help="Check the Niri config, includes, keybinds and programs")
     parser.add_argument("--backend-state", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-check", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-list", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-save", type=str, metavar="NAME", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-auto", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-apply", type=str, metavar="NAME", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-delete", type=str, metavar="NAME", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-watch", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--backend-apply", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--backend-trial-apply", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--backend-trial-keep", type=str, help=argparse.SUPPRESS)
@@ -321,6 +417,60 @@ def main(argv: list[str] | None = None) -> int:
         self_test()
         print("niri-settings: self-test passed")
         return 0
+    if args.check:
+        from . import backend
+
+        result = backend.backend_check(args.config, args.managed, args.outputs)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        elif not result["items"]:
+            print("Everything looks good.")
+        else:
+            for item in result["items"]:
+                marker = "ERROR" if item["severity"] == "error" else "WARN"
+                print(f"{marker}: {item['title']}")
+                if item.get("detail"):
+                    print(f"  {item['detail']}")
+                if item.get("fix"):
+                    print(f"  Fix: {item['fix']}")
+            print(f"\n{result['errors']} error(s), {result['warnings']} warning(s).")
+        return 1 if result.get("errors", 0) else 0
+    if args.backend_check:
+        from . import backend
+
+        print(json.dumps(backend.backend_check(args.config, args.managed, args.outputs)))
+        return 0
+    if args.backend_profile_list:
+        from . import profiles
+
+        print(json.dumps(profiles.list_profiles(args.config, args.outputs)))
+        return 0
+    if args.backend_profile_save is not None:
+        from . import profiles
+
+        result = profiles.save_profile(
+            args.config, args.outputs, args.backend_profile_save, auto=args.backend_profile_auto
+        )
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_profile_apply is not None:
+        from . import profiles
+
+        result = profiles.apply_profile(
+            args.config, args.managed, args.outputs, args.backend_profile_apply
+        )
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_profile_delete is not None:
+        from . import profiles
+
+        result = profiles.delete_profile(args.backend_profile_delete)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_profile_watch:
+        from . import profiles
+
+        return profiles.watch(args.config, args.managed, args.outputs)
     if args.backend_trial_watch is not None:
         from . import trial
 

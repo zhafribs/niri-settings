@@ -30,6 +30,7 @@
 #include "wayland/wayland_seat.h"
 
 #include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include <algorithm>
 #include <cctype>
@@ -102,6 +103,106 @@ namespace {
       return value.get<bool>() ? "true" : "false";
     }
     return value.dump();
+  }
+
+  bool isModifierKeysym(std::uint32_t sym) {
+    switch (sym) {
+    case XKB_KEY_Shift_L:
+    case XKB_KEY_Shift_R:
+    case XKB_KEY_Control_L:
+    case XKB_KEY_Control_R:
+    case XKB_KEY_Alt_L:
+    case XKB_KEY_Alt_R:
+    case XKB_KEY_Super_L:
+    case XKB_KEY_Super_R:
+    case XKB_KEY_Meta_L:
+    case XKB_KEY_Meta_R:
+    case XKB_KEY_Hyper_L:
+    case XKB_KEY_Hyper_R:
+    case XKB_KEY_Caps_Lock:
+    case XKB_KEY_Num_Lock:
+    case XKB_KEY_Scroll_Lock:
+    case XKB_KEY_ISO_Level3_Shift:
+    case XKB_KEY_ISO_Level5_Shift:
+    case XKB_KEY_Mode_switch:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+  std::string keyTokenFromKeyboardEvent(const KeyboardEvent& event) {
+    switch (event.sym) {
+    case XKB_KEY_exclam: return "1";
+    case XKB_KEY_at: return "2";
+    case XKB_KEY_numbersign: return "3";
+    case XKB_KEY_dollar: return "4";
+    case XKB_KEY_percent: return "5";
+    case XKB_KEY_asciicircum: return "6";
+    case XKB_KEY_ampersand: return "7";
+    case XKB_KEY_asterisk: return "8";
+    case XKB_KEY_parenleft: return "9";
+    case XKB_KEY_parenright: return "0";
+    case XKB_KEY_underscore: return "Minus";
+    case XKB_KEY_plus: return "Equal";
+    case XKB_KEY_braceleft: return "BracketLeft";
+    case XKB_KEY_braceright: return "BracketRight";
+    case XKB_KEY_bar: return "Backslash";
+    case XKB_KEY_colon: return "Semicolon";
+    case XKB_KEY_quotedbl: return "Apostrophe";
+    case XKB_KEY_asciitilde: return "grave";
+    case XKB_KEY_less: return "Comma";
+    case XKB_KEY_greater: return "Period";
+    case XKB_KEY_question: return "Slash";
+    default:
+      break;
+    }
+    if (event.sym >= XKB_KEY_a && event.sym <= XKB_KEY_z) {
+      char letter = static_cast<char>('A' + (event.sym - XKB_KEY_a));
+      return std::string(1, letter);
+    }
+    char name[64] = {};
+    const int length =
+        xkb_keysym_get_name(static_cast<xkb_keysym_t>(event.sym), name, sizeof(name));
+    if (length <= 0 || length >= static_cast<int>(sizeof(name))) {
+      return {};
+    }
+    std::string token(name);
+    if (token == "space") {
+      return "Space";
+    }
+    return token;
+  }
+
+  std::string chordFromKeyboardEvent(const KeyboardEvent& event) {
+    if (isModifierKeysym(event.sym)) {
+      return {};
+    }
+    const std::string key = keyTokenFromKeyboardEvent(event);
+    if (key.empty()) {
+      return {};
+    }
+    std::string chord;
+    const auto append = [&chord](std::string_view token) {
+      if (!chord.empty()) {
+        chord += '+';
+      }
+      chord += token;
+    };
+    if ((event.modifiers & KeyMod::Super) != 0) {
+      append("Mod");
+    }
+    if ((event.modifiers & KeyMod::Ctrl) != 0) {
+      append("Ctrl");
+    }
+    if ((event.modifiers & KeyMod::Alt) != 0) {
+      append("Alt");
+    }
+    if ((event.modifiers & KeyMod::Shift) != 0) {
+      append("Shift");
+    }
+    append(key);
+    return chord;
   }
 
   std::unique_ptr<Label> makeLabel(
@@ -663,6 +764,7 @@ void SettingsWindow::reloadState() {
   m_keybindEditPath.clear();
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
+  m_keybindRecording.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   if (!m_state.loaded) {
@@ -1092,6 +1194,7 @@ void SettingsWindow::applyChanges(bool trialMode) {
   m_keybindEditPath.clear();
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
+  m_keybindRecording.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
@@ -1115,6 +1218,7 @@ void SettingsWindow::discardChanges() {
   m_keybindEditPath.clear();
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
+  m_keybindRecording.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   m_notice = "Discarded unapplied edits.";
@@ -1790,6 +1894,7 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
                     [this, pageId]() {
                       m_activePage = pageId;
                       m_searchQuery.clear();
+                      m_keybindRecording.clear();
                       m_pendingResetPage = false;
                       m_reviewOpen = false;
                       m_contentScrollState.offset = 0.0F;
@@ -2242,6 +2347,8 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       content->addChild(buildAnimationsPage(scale));
     } else if (m_activePage == "Backups") {
       content->addChild(buildBackupsPage(scale));
+    } else if (m_activePage == "Check") {
+      content->addChild(buildCheckPage(scale));
     } else {
       content->addChild(buildSchemaPage(scale));
     }
@@ -2394,6 +2501,30 @@ void SettingsWindow::onKeyboardEvent(const KeyboardEvent& event) {
   }
   if (m_selectPopup != nullptr && m_selectPopup->isSelectDropdownOpen()) {
     m_selectPopup->onKeyboardEvent(event);
+    return;
+  }
+  if (!m_keybindRecording.empty()) {
+    if (event.pressed && !event.preedit && !event.repeat) {
+      if (event.sym == XKB_KEY_Escape) {
+        m_keybindRecording.clear();
+        m_notice = "Shortcut recording cancelled.";
+        m_noticeError = false;
+        requestRebuild();
+        return;
+      }
+      const std::string chord = chordFromKeyboardEvent(event);
+      if (!chord.empty()) {
+        if (m_keybindRecording == "new") {
+          m_newKeyChord = chord;
+        } else {
+          m_keybindDraftChord = chord;
+        }
+        m_keybindRecording.clear();
+        m_notice = "Recorded " + chord + ". Press Add or Save when ready.";
+        m_noticeError = false;
+        requestRebuild();
+      }
+    }
     return;
   }
   if (event.pressed && !event.preedit && event.sym == XKB_KEY_Escape) {
