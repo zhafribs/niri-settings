@@ -114,6 +114,8 @@ binds {
         "input.keyboard.xkb.layout": "gb",
         "layout.preset-column-widths": ["proportion 0.33333", "proportion 0.5"],
         "layout.focus-ring.active-color": "#cbbeff",
+        "animations.window-open": "spring damping-ratio=1.0 stiffness=500 epsilon=0.0001",
+        "animations.workspace-switch": 'duration-ms 250; curve "cubic-bezier" 0.05 0.7 0.1 1',
     }
     text = config.build_managed_text(managed)
     assert "gaps 12" in text
@@ -125,6 +127,9 @@ binds {
     assert roundtrip["layout.shadow.enabled"] is True
     assert roundtrip["layout.shadow.offset.x"] == 2
     assert roundtrip["layout.preset-column-widths"] == ["proportion 0.33333", "proportion 0.5"]
+    assert "spring damping-ratio=" in roundtrip["animations.window-open"]
+    assert "stiffness=500" in roundtrip["animations.window-open"]
+    assert 'curve "cubic-bezier" 0.05 0.7 0.1 1' in roundtrip["animations.workspace-switch"]
     # Syntax check via niri validate when niri is installed.
     if command_available("niri"):
         with tempfile.TemporaryDirectory() as directory:

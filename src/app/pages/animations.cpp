@@ -2,17 +2,31 @@
 
 #include <array>
 #include <cctype>
+#include <charconv>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <vector>
 
 using namespace niri_ui;
 
 namespace {
 
+  enum class AnimationKind {
+    Easing,
+    CubicBezier,
+    Spring,
+  };
+
   struct ParsedAnimation {
     bool advanced = false;
-    bool hasDuration = false;
-    bool hasCurve = false;
+    AnimationKind kind = AnimationKind::Easing;
     int durationMs = 150;
     std::string curve = "ease-out-cubic";
+    std::array<double, 4> bezier{0.05, 0.7, 0.1, 1.0};
+    double damping = 1.0;
+    double stiffness = 800.0;
+    double epsilon = 0.0001;
   };
 
   bool isSimpleCurve(std::string_view curve) {
@@ -20,12 +34,93 @@ namespace {
         || curve == "ease-out-expo";
   }
 
-  ParsedAnimation parseAnimation(std::string_view raw) {
+  bool parseDoubleValue(std::string_view text, double& value) {
+    const std::string token = trim(text);
+    if (token.empty()) {
+      return false;
+    }
+    double parsed = 0.0;
+    const auto [end, error] =
+        std::from_chars(token.data(), token.data() + token.size(), parsed);
+    if (error != std::errc{} || end != token.data() + token.size() || !std::isfinite(parsed)) {
+      return false;
+    }
+    value = parsed;
+    return true;
+  }
+
+  std::string formatAnimationNumber(double value) {
+    if (std::abs(value - std::round(value)) < 1e-9) {
+      return std::format("{}", static_cast<long long>(std::llround(value)));
+    }
+    std::string text = std::format("{:.8f}", value);
+    while (!text.empty() && text.back() == '0') {
+      text.pop_back();
+    }
+    if (!text.empty() && text.back() == '.') {
+      text.pop_back();
+    }
+    return text;
+  }
+
+  ParsedAnimation defaultAnimationFor(std::string_view name) {
     ParsedAnimation parsed;
+    if (name == "workspace-switch") {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = 1.0;
+      parsed.stiffness = 1000.0;
+      parsed.epsilon = 0.0001;
+    } else if (name == "window-open") {
+      parsed.kind = AnimationKind::Easing;
+      parsed.durationMs = 150;
+      parsed.curve = "ease-out-expo";
+    } else if (name == "window-close") {
+      parsed.kind = AnimationKind::Easing;
+      parsed.durationMs = 150;
+      parsed.curve = "ease-out-quad";
+    } else if (name == "screenshot-ui-open") {
+      parsed.kind = AnimationKind::Easing;
+      parsed.durationMs = 200;
+      parsed.curve = "ease-out-quad";
+    } else if (name == "config-notification-open-close") {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = 0.6;
+      parsed.stiffness = 1000.0;
+      parsed.epsilon = 0.001;
+    } else if (name == "exit-confirmation-open-close") {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = 0.6;
+      parsed.stiffness = 500.0;
+      parsed.epsilon = 0.01;
+    } else if (name == "recent-windows-close") {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = 1.0;
+      parsed.stiffness = 800.0;
+      parsed.epsilon = 0.001;
+    } else if (name == "horizontal-view-movement" || name == "window-movement"
+               || name == "window-resize" || name == "overview-open-close") {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = 1.0;
+      parsed.stiffness = 800.0;
+      parsed.epsilon = 0.0001;
+    }
+    return parsed;
+  }
+
+  ParsedAnimation parseAnimation(std::string_view raw, const ParsedAnimation& defaults) {
+    ParsedAnimation parsed = defaults;
     const std::string text = trim(raw);
     if (text.empty()) {
       return parsed;
     }
+    const ParsedAnimation springFallback = defaults.kind == AnimationKind::Spring
+        ? defaults
+        : ParsedAnimation{.kind = AnimationKind::Spring, .damping = 1.0, .stiffness = 800.0,
+                          .epsilon = 0.0001};
+    ParsedAnimation spring = springFallback;
+    bool sawSpring = false;
+    bool sawCurve = false;
+    bool sawDuration = false;
     std::size_t start = 0;
     while (start <= text.size()) {
       std::size_t end = text.find_first_of(";\n", start);
@@ -34,36 +129,137 @@ namespace {
       );
       if (!statement.empty()) {
         if (statement.starts_with("duration-ms")) {
+          int duration = 0;
           const std::string number = trim(statement.substr(std::string("duration-ms").size()));
           try {
             std::size_t consumed = 0;
-            const int value = std::stoi(number, &consumed);
-            if (consumed != number.size() || value < 0) {
+            const int parsedDuration = std::stoi(number, &consumed);
+            if (consumed != number.size() || parsedDuration < 0) {
               parsed.advanced = true;
             } else {
-              parsed.hasDuration = true;
-              parsed.durationMs = value;
+              duration = parsedDuration;
             }
           } catch (const std::exception&) {
             parsed.advanced = true;
           }
-        } else if (statement.starts_with("curve")) {
-          const std::string rest = trim(statement.substr(std::string("curve").size()));
-          if (rest.size() >= 2 && rest.front() == '"') {
-            const std::size_t close = rest.find('"', 1);
-            if (close != std::string::npos && close == rest.size() - 1) {
-              const std::string curve = rest.substr(1, close - 1);
-              if (isSimpleCurve(curve)) {
-                parsed.hasCurve = true;
-                parsed.curve = curve;
-              } else {
-                parsed.advanced = true;
-              }
+          if (!parsed.advanced) {
+            if (sawSpring) {
+              parsed.advanced = true;
+            } else {
+              parsed.durationMs = duration;
+              sawDuration = true;
+            }
+          }
+        } else if (statement.starts_with("spring")) {
+          if (sawCurve || sawDuration || sawSpring) {
+            parsed.advanced = true;
+          }
+          sawSpring = true;
+          const std::string rest = trim(statement.substr(std::string("spring").size()));
+          double damping = std::numeric_limits<double>::quiet_NaN();
+          double stiffness = std::numeric_limits<double>::quiet_NaN();
+          double epsilon = std::numeric_limits<double>::quiet_NaN();
+          std::vector<std::string> tokens;
+          std::size_t tokenStart = 0;
+          while (tokenStart < rest.size()) {
+            while (tokenStart < rest.size() && std::isspace(static_cast<unsigned char>(rest[tokenStart]))) {
+              ++tokenStart;
+            }
+            if (tokenStart >= rest.size()) {
+              break;
+            }
+            std::size_t tokenEnd = tokenStart;
+            while (tokenEnd < rest.size() && !std::isspace(static_cast<unsigned char>(rest[tokenEnd]))) {
+              ++tokenEnd;
+            }
+            tokens.push_back(rest.substr(tokenStart, tokenEnd - tokenStart));
+            tokenStart = tokenEnd;
+          }
+          for (const std::string& token : tokens) {
+            const std::size_t equals = token.find('=');
+            if (equals == std::string::npos || equals == 0 || equals + 1 >= token.size()) {
+              parsed.advanced = true;
+              continue;
+            }
+            const std::string key = token.substr(0, equals);
+            double number = 0.0;
+            if (!parseDoubleValue(token.substr(equals + 1), number)) {
+              parsed.advanced = true;
+              continue;
+            }
+            if (key == "damping-ratio" && std::isnan(damping)) {
+              damping = number;
+            } else if (key == "stiffness" && std::isnan(stiffness)) {
+              stiffness = number;
+            } else if (key == "epsilon" && std::isnan(epsilon)) {
+              epsilon = number;
             } else {
               parsed.advanced = true;
             }
-          } else {
+          }
+          if (!std::isfinite(damping) || !std::isfinite(stiffness) || !std::isfinite(epsilon)
+              || damping <= 0.0 || stiffness <= 0.0 || epsilon <= 0.0) {
             parsed.advanced = true;
+          } else {
+            spring.damping = damping;
+            spring.stiffness = stiffness;
+            spring.epsilon = epsilon;
+          }
+        } else if (statement.starts_with("curve")) {
+          if (sawSpring) {
+            parsed.advanced = true;
+          }
+          sawCurve = true;
+          const std::string rest = trim(statement.substr(std::string("curve").size()));
+          if (rest.size() < 2 || rest.front() != '"') {
+            parsed.advanced = true;
+          } else {
+            const std::size_t close = rest.find('"', 1);
+            if (close == std::string::npos) {
+              parsed.advanced = true;
+            } else {
+              const std::string curveName = rest.substr(1, close - 1);
+              const std::string tail = trim(rest.substr(close + 1));
+              if (isSimpleCurve(curveName)) {
+                if (!tail.empty()) {
+                  parsed.advanced = true;
+                } else {
+                  parsed.kind = AnimationKind::Easing;
+                  parsed.curve = curveName;
+                }
+              } else if (curveName == "cubic-bezier") {
+                std::vector<double> values;
+                std::size_t cursor = 0;
+                while (cursor < tail.size()) {
+                  while (cursor < tail.size() && std::isspace(static_cast<unsigned char>(tail[cursor]))) {
+                    ++cursor;
+                  }
+                  if (cursor >= tail.size()) {
+                    break;
+                  }
+                  std::size_t valueEnd = cursor;
+                  while (valueEnd < tail.size()
+                         && !std::isspace(static_cast<unsigned char>(tail[valueEnd]))) {
+                    ++valueEnd;
+                  }
+                  double number = 0.0;
+                  if (!parseDoubleValue(tail.substr(cursor, valueEnd - cursor), number)) {
+                    parsed.advanced = true;
+                    break;
+                  }
+                  values.push_back(number);
+                  cursor = valueEnd;
+                }
+                if (values.size() == 4) {
+                  parsed.kind = AnimationKind::CubicBezier;
+                  parsed.bezier = {values[0], values[1], values[2], values[3]};
+                } else {
+                  parsed.advanced = true;
+                }
+              } else {
+                parsed.advanced = true;
+              }
+            }
           }
         } else {
           parsed.advanced = true;
@@ -74,11 +270,45 @@ namespace {
       }
       start = end + 1;
     }
+    if (!parsed.advanced && !sawSpring && sawDuration && !sawCurve
+        && parsed.kind == AnimationKind::Spring) {
+      parsed.kind = AnimationKind::Easing;
+      parsed.curve = "ease-out-cubic";
+    }
+    if (!parsed.advanced && sawSpring) {
+      parsed.kind = AnimationKind::Spring;
+      parsed.damping = spring.damping;
+      parsed.stiffness = spring.stiffness;
+      parsed.epsilon = spring.epsilon;
+    }
     return parsed;
   }
 
-  std::string animationBody(int durationMs, std::string_view curve) {
+  std::string easingBody(int durationMs, std::string_view curve) {
     return std::format("duration-ms {}; curve \"{}\"", std::max(0, durationMs), curve);
+  }
+
+  std::string cubicBezierBody(int durationMs, const std::array<double, 4>& bezier) {
+    return std::format(
+        "duration-ms {}; curve \"cubic-bezier\" {} {} {} {}", std::max(0, durationMs),
+        formatAnimationNumber(bezier[0]), formatAnimationNumber(bezier[1]),
+        formatAnimationNumber(bezier[2]), formatAnimationNumber(bezier[3])
+    );
+  }
+
+  std::string formatAnimationFloat(double value) {
+    std::string text = formatAnimationNumber(value);
+    if (text.find('.') == std::string::npos && text.find('e') == std::string::npos) {
+      text += ".0";
+    }
+    return text;
+  }
+
+  std::string springBody(double damping, double stiffness, double epsilon) {
+    return std::format(
+        "spring damping-ratio={} stiffness={} epsilon={}", formatAnimationFloat(damping),
+        static_cast<long long>(std::llround(stiffness)), formatAnimationFloat(epsilon)
+    );
   }
 
   std::string animationLabel(const schema::Option& option) {
@@ -138,7 +368,7 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
 
   const auto stageAllAnimations = [this, animationOptions](int durationMs, std::string_view curve) {
     for (const schema::Option* option : animationOptions) {
-      m_pending[option->path] = animationBody(durationMs, curve);
+      m_pending[option->path] = easingBody(durationMs, curve);
     }
     m_notice = "Motion preset staged. Review and press Apply.";
     m_noticeError = false;
@@ -342,8 +572,8 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
   (void)timingCard;
   timing->addChild(
       makeLabel(
-          "Each animation can be left on Niri's default, or given a duration and easing curve. "
-          "Spring definitions and custom expressions stay editable as raw KDL.",
+          "Each animation can be left on Niri's default, or given an easing curve, a cubic Bézier, or a spring. "
+          "Custom shaders and other extra KDL stay editable as raw KDL.",
           Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
       )
   );
@@ -359,7 +589,8 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
     const auto [value, hasValue] = resolveOptionValue(*option);
     (void)hasValue;
     const std::string raw = value.is_string() ? value.get<std::string>() : std::string{};
-    ParsedAnimation parsed = parseAnimation(raw);
+    const ParsedAnimation defaults = defaultAnimationFor(animationName(*option));
+    ParsedAnimation parsed = parseAnimation(raw, defaults);
     const bool isManaged = isOptionManaged(*option);
     const auto pendingIt = m_pending.find(option->path);
     const bool staged = pendingIt != m_pending.end() && !pendingIt->second.is_null();
@@ -459,56 +690,69 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
             .gap = Style::spaceSm * scale,
         }
     );
-    const int currentDuration = parsed.hasDuration ? parsed.durationMs : 150;
-    const std::string currentCurve = parsed.hasCurve ? parsed.curve : "ease-out-cubic";
-    const auto stageBody = [this, path = option->path](int durationMs, const std::string& curve) {
-      m_pending[path] = animationBody(durationMs, curve);
+    const auto stageEasing = [this, path = option->path](int durationMs, std::string_view curve) {
+      m_pending[path] = easingBody(durationMs, curve);
       m_notice.clear();
       m_noticeError = false;
       requestRebuild();
     };
-    controls->addChild(
-        ui::stepper(
-            {
-                .minValue = 0,
-                .maxValue = 2000,
-                .step = 10,
-                .value = currentDuration,
-                .scale = scale,
-                .valueSuffix = " ms",
-                .width = 150.0F * scale,
-                .onValueCommitted =
-                    [stageBody, currentCurve](int value) { stageBody(value, currentCurve); },
-            }
-        )
-    );
-    static constexpr std::array<const char*, 4> kCurves{{
-        "ease-out-cubic", "ease-out-quad", "ease-out-expo", "linear"
+    const auto stageCubic = [this, path = option->path](
+                                int durationMs, const std::array<double, 4>& bezier
+                            ) {
+      m_pending[path] = cubicBezierBody(durationMs, bezier);
+      m_notice.clear();
+      m_noticeError = false;
+      requestRebuild();
+    };
+    const auto stageSpring = [this, path = option->path](
+                                 double damping, double stiffness, double epsilon
+                             ) {
+      m_pending[path] = springBody(damping, stiffness, epsilon);
+      m_notice.clear();
+      m_noticeError = false;
+      requestRebuild();
+    };
+    static constexpr std::array<const char*, 6> kKinds{{
+        "ease-out-cubic", "ease-out-quad", "ease-out-expo", "linear", "spring", "cubic-bezier"
     }};
-    std::vector<std::string> curveLabels;
-    std::vector<std::string> curveValues;
-    std::size_t selectedCurve = 0;
-    for (const char* curve : kCurves) {
-      if (currentCurve == curve) {
-        selectedCurve = curveValues.size();
+    const std::vector<std::string> kindLabels{
+        "Ease out cubic", "Ease out quad", "Ease out expo", "Linear", "Spring", "Cubic bezier"
+    };
+    std::size_t selectedKind = 0;
+    if (parsed.kind == AnimationKind::Spring) {
+      selectedKind = 4;
+    } else if (parsed.kind == AnimationKind::CubicBezier) {
+      selectedKind = 5;
+    } else {
+      for (std::size_t i = 0; i < 4; ++i) {
+        if (parsed.curve == kKinds[i]) {
+          selectedKind = i;
+          break;
+        }
       }
-      curveValues.emplace_back(curve);
-      curveLabels.push_back(enumLabel(curve));
     }
+    const double defaultDamping = defaults.kind == AnimationKind::Spring ? defaults.damping : 1.0;
+    const double defaultStiffness = defaults.kind == AnimationKind::Spring ? defaults.stiffness : 800.0;
+    const double defaultEpsilon = defaults.kind == AnimationKind::Spring ? defaults.epsilon : 0.0001;
     controls->addChild(
         ui::select(
             {
-                .options = curveLabels,
-                .selectedIndex = selectedCurve,
+                .options = kindLabels,
+                .selectedIndex = selectedKind,
                 .fontSize = Style::fontSizeBody * scale,
                 .controlHeight = Style::controlHeight * scale,
                 .glyphSize = Style::fontSizeBody * scale,
                 .width = 175.0F * scale,
                 .height = Style::controlHeight * scale,
                 .onSelectionChanged =
-                    [stageBody, currentDuration, curveValues](std::size_t index, std::string_view) {
-                      if (index < curveValues.size()) {
-                        stageBody(currentDuration, curveValues[index]);
+                    [stageEasing, stageCubic, stageSpring, parsed, defaultDamping, defaultStiffness,
+                     defaultEpsilon](std::size_t index, std::string_view) {
+                      if (index < 4) {
+                        stageEasing(parsed.durationMs, kKinds[index]);
+                      } else if (index == 4) {
+                        stageSpring(defaultDamping, defaultStiffness, defaultEpsilon);
+                      } else if (index == 5) {
+                        stageCubic(parsed.durationMs, parsed.bezier);
                       }
                     },
             }
@@ -535,7 +779,135 @@ std::unique_ptr<Node> SettingsWindow::buildAnimationsPage(float scale) {
       );
     }
     top->addChild(std::move(controls));
+
+    auto params = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .wrap = true,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        }
+    );
+    const auto addNumberInput = [&](const std::string& value, const std::string& placeholder,
+                                    float width, std::function<void(double)> onCommit) {
+      params->addChild(
+          ui::input(
+              {
+                  .value = value,
+                  .placeholder = placeholder,
+                  .fontSize = Style::fontSizeMini * scale,
+                  .controlHeight = Style::controlHeightSm * scale,
+                  .horizontalPadding = Style::spaceSm * scale,
+                  .width = width * scale,
+                  .height = Style::controlHeightSm * scale,
+                  .onSubmit =
+                      [onCommit = std::move(onCommit)](const std::string& text) {
+                        double number = 0.0;
+                        if (parseDoubleValue(text, number)) {
+                          onCommit(number);
+                        }
+                      },
+                  .submitOnFocusLoss = true,
+              }
+          )
+      );
+    };
+    if (parsed.kind == AnimationKind::Easing) {
+      params->addChild(
+          ui::stepper(
+              {
+                  .minValue = 0,
+                  .maxValue = 2000,
+                  .step = 10,
+                  .value = parsed.durationMs,
+                  .scale = scale,
+                  .valueSuffix = " ms",
+                  .width = 150.0F * scale,
+                  .onValueCommitted =
+                      [stageEasing, curve = parsed.curve](int value) {
+                        stageEasing(value, curve);
+                      },
+              }
+          )
+      );
+    } else if (parsed.kind == AnimationKind::CubicBezier) {
+      params->addChild(
+          ui::stepper(
+              {
+                  .minValue = 0,
+                  .maxValue = 2000,
+                  .step = 10,
+                  .value = parsed.durationMs,
+                  .scale = scale,
+                  .valueSuffix = " ms",
+                  .width = 150.0F * scale,
+                  .onValueCommitted =
+                      [stageCubic, bezier = parsed.bezier](int value) {
+                        stageCubic(value, bezier);
+                      },
+              }
+          )
+      );
+      params->addChild(
+          makeLabel("Bezier x1 y1 x2 y2", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+      );
+      static constexpr std::array<const char*, 4> kBezierNames{{"x1", "y1", "x2", "y2"}};
+      for (std::size_t i = 0; i < 4; ++i) {
+        addNumberInput(
+            formatAnimationNumber(parsed.bezier[i]), kBezierNames[i], 68.0F,
+            [stageCubic, duration = parsed.durationMs, base = parsed.bezier, i](double value) {
+              if ((i == 0 || i == 2) && (value < 0.0 || value > 1.0)) {
+                return;
+              }
+              std::array<double, 4> bezier = base;
+              bezier[i] = value;
+              stageCubic(duration, bezier);
+            }
+        );
+      }
+    } else {
+      params->addChild(
+          makeLabel("Damping", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+      );
+      addNumberInput(
+          formatAnimationNumber(parsed.damping), "1.0", 68.0F,
+          [stageSpring, stiffness = parsed.stiffness, epsilon = parsed.epsilon](double value) {
+            if (value > 0.0 && value <= 10.0) {
+              stageSpring(value, stiffness, epsilon);
+            }
+          }
+      );
+      params->addChild(
+          makeLabel("Stiffness", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+      );
+      addNumberInput(
+          formatAnimationNumber(parsed.stiffness), "800", 78.0F,
+          [stageSpring, damping = parsed.damping, epsilon = parsed.epsilon](double value) {
+            if (value > 0.0) {
+              stageSpring(damping, value, epsilon);
+            }
+          }
+      );
+      params->addChild(
+          makeLabel("Epsilon", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+      );
+      addNumberInput(
+          formatAnimationNumber(parsed.epsilon), "0.0001", 84.0F,
+          [stageSpring, damping = parsed.damping, stiffness = parsed.stiffness](double value) {
+            if (value > 0.0) {
+              stageSpring(damping, stiffness, value);
+            }
+          }
+      );
+      params->addChild(
+          makeLabel(
+              "Springs ignore duration; damping below 1 bounces, lower stiffness is slower.",
+              Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+          )
+      );
+    }
     row->addChild(std::move(top));
+    row->addChild(std::move(params));
     timing->addChild(std::move(row));
     if (renderedAnimations + 1 < matchedAnimations) {
       timing->addChild(ui::separator({}));
