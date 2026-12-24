@@ -220,6 +220,68 @@ namespace backend {
           state.displayProfiles.push_back(std::move(profile));
         }
       }
+      state.welcome = document.value("welcome", false);
+      if (const auto found = document.find("config_files");
+          found != document.end() && found->is_array()) {
+        for (const auto& entry : *found) {
+          if (!entry.is_object()) {
+            continue;
+          }
+          ConfigFileInfo file;
+          file.path = entry.value("path", "");
+          file.name = entry.value("name", "");
+          file.kind = entry.value("kind", "");
+          file.content = entry.value("content", "");
+          file.included = entry.value("included", false);
+          file.writable = entry.value("writable", false);
+          if (!file.path.empty()) {
+            state.configFiles.push_back(std::move(file));
+          }
+        }
+      }
+      if (const auto found = document.find("niri_actions");
+          found != document.end() && found->is_array()) {
+        for (const auto& entry : *found) {
+          if (!entry.is_object()) {
+            continue;
+          }
+          NiriAction action;
+          action.name = entry.value("name", "");
+          action.description = entry.value("description", "");
+          if (!action.name.empty()) {
+            state.niriActions.push_back(std::move(action));
+          }
+        }
+      }
+      if (const auto found = document.find("windows");
+          found != document.end() && found->is_array()) {
+        for (const auto& entry : *found) {
+          if (!entry.is_object()) {
+            continue;
+          }
+          WindowInfo window;
+          window.id = entry.value("id", 0);
+          window.appId = entry.value("app_id", "");
+          window.title = entry.value("title", "");
+          window.focused = entry.value("is_focused", false);
+          window.floating = entry.value("is_floating", false);
+          state.windows.push_back(std::move(window));
+        }
+      }
+      if (const auto found = document.find("layers");
+          found != document.end() && found->is_array()) {
+        for (const auto& entry : *found) {
+          if (!entry.is_object()) {
+            continue;
+          }
+          LayerInfo layer;
+          layer.nameSpace = entry.value("namespace", "");
+          layer.output = entry.value("output", "");
+          layer.layer = entry.value("layer", "");
+          layer.keyboardInteractivity = entry.value("keyboard_interactivity", "");
+          state.layers.push_back(std::move(layer));
+        }
+      }
       nlohmann::json schemaDocument = nlohmann::json::object();
       schemaDocument["options"] = document.value("options", nlohmann::json::array());
       schema::Result parsed = schema::parse(schemaDocument.dump());
@@ -500,6 +562,119 @@ namespace backend {
         backendExecutable(), "--backend-profile-delete", name
     };
     const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  ApplyResult saveFile(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& path, const std::string& content
+  ) {
+    ApplyResult out;
+    const std::filesystem::path payload =
+        std::filesystem::temp_directory_path() /
+        std::format("niri-settings-file-save-{}-{}.json", static_cast<long>(::getpid()),
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+    std::string error;
+    if (!files::writeTextAtomic(payload, nlohmann::json{{"path", path}, {"content", content}}.dump(), &error)) {
+      out.message = "Could not write backend request: " + error;
+      return out;
+    }
+    std::vector<std::string> args = {backendExecutable(), "--backend-file-save", payload.string()};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const command::Result result = command::run(args, std::chrono::seconds(30));
+    std::error_code ec;
+    std::filesystem::remove(payload, ec);
+    try {
+      const nlohmann::json document = nlohmann::json::parse(result.out);
+      out.ok = document.value("ok", false);
+      out.message = document.value("message", "");
+    } catch (const std::exception&) {
+      out.message = !result.err.empty() ? result.err : result.out.empty() ? "backend failed" : result.out;
+    }
+    return out;
+  }
+
+  ApplyResult dismissWelcome() {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-welcome-dismiss"};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  DiffResult backupDiff(const std::filesystem::path& backup) {
+    DiffResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-backup-diff", backup.string()};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    out.diff = document.value("diff", "");
+    return out;
+  }
+
+  ApplyResult exportBundle(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& destination
+  ) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-export", destination};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const nlohmann::json document = runJson(args, std::chrono::seconds(20), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  ImportPreview previewImport(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& source
+  ) {
+    ImportPreview out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-import-preview", source};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const nlohmann::json document = runJson(args, std::chrono::seconds(20), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    out.path = document.value("path", "");
+    out.profiles = document.value("profiles", 0);
+    if (const auto items = document.find("items"); items != document.end() && items->is_array()) {
+      for (const auto& entry : *items) {
+        if (!entry.is_object()) {
+          continue;
+        }
+        ImportItem item;
+        item.key = entry.value("key", "");
+        item.label = entry.value("label", "");
+        item.path = entry.value("path", "");
+        item.changed = entry.value("changed", false);
+        item.exists = entry.value("exists", false);
+        item.bytes = entry.value("bytes", 0LL);
+        out.items.push_back(std::move(item));
+      }
+    }
+    return out;
+  }
+
+  ApplyResult applyImport(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& source
+  ) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-import-apply", source};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const nlohmann::json document = runJson(args, std::chrono::seconds(40), error, false);
     out.ok = document.value("ok", false);
     out.message = document.value("message", error);
     return out;

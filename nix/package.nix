@@ -111,6 +111,10 @@ stdenv.mkDerivation {
       --set-default NIRI_SETTINGS_BACKEND ${backend}/bin/niri-settings-backend
   '';
 
+  passthru = {
+    inherit backend;
+  };
+
   meta = with lib; {
     description = "Settings GUI for the Niri Wayland compositor";
     license = licenses.mit;

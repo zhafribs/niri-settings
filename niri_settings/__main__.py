@@ -362,6 +362,68 @@ binds {
             titles = " | ".join(item["title"] for item in checked["items"])
             assert "Duplicate keybind chord: Mod+A" in titles, titles
             assert "Program not found: missing-program-xyz" in titles, titles
+
+            binds_path.write_text(
+                'binds {\n    Mod+T { spawn "kitty"; }\n}\n', encoding="utf-8"
+            )
+            ok, error = config.save_config_file(
+                config_path, managed_path, outputs_path, binds_path, binds_path.read_text(encoding="utf-8")
+            )
+            assert ok, error
+            props_result = backend.backend_apply(
+                config_path,
+                managed_path,
+                outputs_path,
+                {
+                    "values": {
+                        "keybind.0": {
+                            "chord": "Mod+T",
+                            "action": 'spawn "kitty"',
+                            "props": {
+                                "hotkey-overlay-title": "Terminal",
+                                "repeat": False,
+                                "cooldown-ms": 150,
+                            },
+                        }
+                    }
+                },
+            )
+            assert props_result["ok"], props_result
+            bind_text = binds_path.read_text(encoding="utf-8")
+            assert "cooldown-ms=150" in bind_text and "repeat=false" in bind_text
+            assert 'hotkey-overlay-title="Terminal"' in bind_text
+            props_state = backend.backend_state(config_path, managed_path, outputs_path)
+            keybind_option = next(option for option in props_state["options"] if option.get("form") == "keybind")
+            assert keybind_option["props"]["cooldown-ms"] == 150
+            binds_backup = next(
+                item for item in config.list_backups() if item["target"] == str(binds_path.resolve())
+            )
+            diff_result = backend.backend_backup_diff(Path(binds_backup["path"]))
+            assert diff_result["ok"] and diff_result["diff"]
+
+            from . import transfer
+
+            bundle_path = root / "bundle.json"
+            exported = transfer.export_bundle(config_path, managed_path, outputs_path, str(bundle_path))
+            assert exported["ok"], exported
+            backend.backend_apply(
+                config_path, managed_path, outputs_path, {"values": {"layout.gaps": 42}}
+            )
+            assert "gaps 42" in managed_path.read_text(encoding="utf-8")
+            preview = transfer.preview_import(
+                config_path, managed_path, outputs_path, str(bundle_path)
+            )
+            assert preview["ok"] and any(item["changed"] for item in preview["items"])
+            imported = transfer.apply_import(
+                config_path, managed_path, outputs_path, str(bundle_path)
+            )
+            assert imported["ok"], imported
+            assert "gaps 42" not in managed_path.read_text(encoding="utf-8")
+
+            fresh_managed = root / "fresh-managed.kdl"
+            assert backend.should_show_welcome(fresh_managed, [])
+            assert backend.backend_dismiss_welcome()["ok"]
+            assert not backend.should_show_welcome(fresh_managed, [])
         finally:
             if old_state is None:
                 os.environ.pop("XDG_STATE_HOME", None)
@@ -408,6 +470,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend-backups", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--backend-backup-restore", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--backend-backup-delete", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-backup-diff", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-file-save", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-welcome-dismiss", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-export", type=str, metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-import-preview", type=str, metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-import-apply", type=str, metavar="PATH", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-profile-watch-persistent", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.list_settings:
@@ -471,6 +540,56 @@ def main(argv: list[str] | None = None) -> int:
         from . import profiles
 
         return profiles.watch(args.config, args.managed, args.outputs)
+    if args.backend_profile_watch_persistent:
+        from . import profiles
+
+        return profiles.watch(args.config, args.managed, args.outputs, persistent=True)
+    if args.backend_backup_diff is not None:
+        from . import backend
+
+        result = backend.backend_backup_diff(args.backend_backup_diff)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_file_save is not None:
+        from . import backend
+
+        try:
+            payload = json.loads(args.backend_file_save.read_text(encoding="utf-8"))
+            result = backend.backend_save_file(
+                args.config,
+                args.managed,
+                args.outputs,
+                Path(str(payload.get("path", ""))),
+                str(payload.get("content", "")),
+            )
+        except Exception as error:  # noqa: BLE001
+            result = {"ok": False, "message": str(error)}
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_welcome_dismiss:
+        from . import backend
+
+        result = backend.backend_dismiss_welcome()
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_export is not None:
+        from . import transfer
+
+        result = transfer.export_bundle(args.config, args.managed, args.outputs, args.backend_export)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_import_preview is not None:
+        from . import transfer
+
+        result = transfer.preview_import(args.config, args.managed, args.outputs, args.backend_import_preview)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_import_apply is not None:
+        from . import transfer
+
+        result = transfer.apply_import(args.config, args.managed, args.outputs, args.backend_import_apply)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
     if args.backend_trial_watch is not None:
         from . import trial
 

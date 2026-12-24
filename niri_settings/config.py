@@ -545,7 +545,24 @@ def backup_file(path: Path) -> None:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     backup = directory / f"{path.name}.{stamp}.bak"
     shutil.copy2(path, backup)
-    backup.with_name(backup.name + ".meta").write_text(str(path.resolve()), encoding="utf-8")
+    resolved = str(path.resolve())
+    backup.with_name(backup.name + ".meta").write_text(resolved, encoding="utf-8")
+    # Keep a bounded history per target (newest 30 snapshots).
+    entries: list[tuple[float, Path, Path]] = []
+    for meta in directory.glob("*.meta"):
+        candidate = directory / meta.name[: -len(".meta")]
+        if not candidate.is_file() or not candidate.name.endswith(".bak"):
+            continue
+        try:
+            if meta.read_text(encoding="utf-8").strip() != resolved:
+                continue
+            entries.append((candidate.stat().st_mtime, candidate, meta))
+        except OSError:
+            continue
+    entries.sort(key=lambda item: item[0], reverse=True)
+    for _, old_backup, old_meta in entries[30:]:
+        old_backup.unlink(missing_ok=True)
+        old_meta.unlink(missing_ok=True)
 
 
 def list_backups() -> list[dict[str, Any]]:
@@ -631,6 +648,144 @@ def inherited_nodes(config_path: Path, managed_path: Path) -> list[kdl.Node]:
         return kdl.load_with_includes(config_path, skip=skip)
     except Exception:  # noqa: BLE001
         return []
+
+
+def _include_references(path: Path) -> list[Path]:
+    if not path.exists():
+        return []
+    try:
+        nodes = kdl.parse(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return []
+    refs: list[Path] = []
+    for node in nodes:
+        if node.name == "include" and node.args and isinstance(node.args[0], str):
+            refs.append(kdl._expand_path(node.args[0], path.parent))
+    return refs
+
+
+def list_config_files(
+    config_path: Path, managed_path: Path, outputs_path: Path
+) -> list[dict[str, Any]]:
+    """Return config.kdl, its include tree, and the writable companion files."""
+    ordered: list[tuple[Path, str, Path]] = []
+    seen: set[Path] = set()
+
+    def key_for(path: Path) -> Path:
+        try:
+            return path.resolve()
+        except OSError:
+            return path.absolute()
+
+    def add(path: Path, kind: str) -> bool:
+        if not path.exists():
+            return False
+        key = key_for(path)
+        if key in seen:
+            return False
+        seen.add(key)
+        ordered.append((path, kind, key))
+        return True
+
+    if add(config_path, "config"):
+        visited: set[Path] = set()
+
+        def walk(path: Path) -> None:
+            key = key_for(path)
+            if key in visited:
+                return
+            visited.add(key)
+            for include in _include_references(path):
+                if include.exists() and add(include, "include"):
+                    walk(include)
+
+        walk(config_path)
+
+    binds = config_path.parent / "binds.kdl"
+    for path, kind in ((managed_path, "managed"), (binds, "binds"), (outputs_path, "outputs")):
+        add(path, kind)
+
+    included: set[Path] = set()
+    visited_inc: set[Path] = set()
+
+    def collect(path: Path) -> None:
+        key = key_for(path)
+        if key in visited_inc:
+            return
+        visited_inc.add(key)
+        for include in _include_references(path):
+            if include.exists():
+                inc_key = key_for(include)
+                included.add(inc_key)
+                collect(include)
+
+    if config_path.exists():
+        included.add(key_for(config_path))
+        collect(config_path)
+
+    files: list[dict[str, Any]] = []
+    for path, kind, key in ordered:
+        try:
+            content = path.read_text(encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            content = ""
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        writable = not str(resolved).startswith("/nix/store/") and os.access(resolved, os.W_OK)
+        files.append(
+            {
+                "path": str(path),
+                "name": path.name,
+                "kind": kind,
+                "included": key in included,
+                "writable": bool(writable),
+                "content": content,
+            }
+        )
+    return files
+
+
+def save_config_file(
+    config_path: Path,
+    managed_path: Path,
+    outputs_path: Path,
+    target_path: Path,
+    content: str,
+) -> tuple[bool, str]:
+    target = Path(str(target_path)).expanduser()
+    info = next(
+        (item for item in list_config_files(config_path, managed_path, outputs_path)
+         if Path(item["path"]) == target),
+        None,
+    )
+    if info is None:
+        return False, "Refusing to edit a file outside the loaded Niri config set."
+    if not info["writable"]:
+        return False, f"{target.name} is read-only (managed by Nix or not writable)."
+    try:
+        original = target.read_text(encoding="utf-8")
+    except OSError as error:
+        return False, f"Could not read {target.name}: {error}"
+    if content == original:
+        return True, f"No changes to save in {target.name}."
+    ok, error = validate_kdl(target, content)
+    if not ok:
+        return False, f"Niri rejected {target.name}:\n{error}"
+    backup_file(target)
+    write_atomic(target, content)
+    if config_path.exists():
+        result = run_command(["niri", "validate", "-c", str(config_path)])
+        if result.returncode != 0:
+            write_atomic(target, original)
+            detail = (result.stderr or result.stdout).strip() or "niri validate failed"
+            return False, f"Edit rolled back; niri rejected the combined config:\n{detail}"
+    result = run_command(["niri", "msg", "action", "load-config-file"])
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip() or "unknown error"
+        return False, f"Saved {target.name}, but Niri reload failed: {detail}"
+    return True, f"Saved {target.name} and reloaded Niri."
 
 
 def startup_lists(nodes: list[kdl.Node]) -> dict[str, list[str]]:

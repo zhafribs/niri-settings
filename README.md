@@ -59,6 +59,7 @@ Niri merges included config files field by field. Booleans written as bare flags
 
 | Page | Contents |
 | --- | --- |
+| Welcome | First-run overview shown only when no managed config or display profile exists yet; explains managed overrides, displays/keybinds, backups, with quick links and a Dismiss button that writes only a state marker |
 | Overview | Session summary cards, compositor version, config locations, managed include status, outputs, palette, keybind/backup counts and build details |
 | General | CSD preference, screenshot path, hotkey overlay, config notification, clipboard, cursor, Xwayland satellite, switch events (multiline KDL editors) |
 | Input | Keyboard/XKB, repeat, touchpad, mouse, trackpoint, trackball, tablet, touch, focus/warp, Mod keys; color/gradient controls and collapsible sections |
@@ -67,11 +68,13 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Animations | Global on/off and slowdown, motion style presets (Snappy/Balanced/Expressive/Niri defaults) and per-animation duration/curve editors with raw spring fallback |
 | System | Environment variables (`KEY=VALUE` list editor) and debug options (Debug section hidden until Advanced) |
 | Displays | Draggable arrangement canvas with edge snapping, per-output picture/startup cards, mode Auto max, scale, rotation, position steppers, focus-at-startup, variable refresh rate (off/on/on-demand), backdrop/background colors, per-output hot corners, and saved display profiles keyed by connected monitor set; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category with chord badges; search, shortcut recorder (Record / Escape cancels), duplicate-chord conflict badges, inline edit card, staged remove/undo, staged add card, validation on Apply; file button opens with GIO |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category with chord badges; search, shortcut recorder (Record / Escape cancels), niri action picker, bind property controls (overlay title or `null`, repeat, allow-when-locked, allow-inhibiting, cooldown), duplicate-chord conflict badges, inline edit card, staged remove/undo, staged add card, validation on Apply; file button opens with GIO |
 | Autostart | Separate managed command and shell-command lists with inherited entries, drag reorder, delete and add inputs; writes `spawn-at-startup` / `spawn-sh-at-startup` nodes |
-| Rules & KDL | Tabbed Window rules / Layer rules / Workspaces page with managed block cards (edit via multiline KDL editor, duplicate, reorder, delete), inherited rules from config.kdl with Copy to managed |
+| Rules & KDL | Tabbed Window rules / Layer rules / Workspaces page with open-window and layer-surface pickers, a rule builder (match fields, open-floating/maximized/fullscreen, place-within-backdrop, opacity), managed block cards (multiline KDL editor, duplicate, reorder, delete), inherited rules from config.kdl with Copy to managed |
+| Config files | Include tree and companion files with Loaded/Editable badges; multiline editor for writable files, read-only for Nix-store symlinks; Save validates the file and combined config, backs up and reloads |
+| Import & Export | Export managed overrides, keybinds, outputs and display profiles to one JSON bundle; import previews changed/new files and profile count before Confirm import, with backup and rollback validation |
 | Check | Read-only checks: `niri validate` result, managed/outputs/binds include problems, unloaded `.kdl` files, duplicate keybind chords, and missing programs referenced by keybinds or startup commands, each with a fix hint |
-| Backups | Timestamped snapshots of managed/outputs/keybind files; search, restore or two-step delete |
+| Backups | Timestamped snapshots (newest 30 per file) with unified **Diff** preview against the current file, Restore/undo or two-step Delete |
 
 The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
 
@@ -133,6 +136,10 @@ The arrangement canvas shows logical output sizes and supports drag-to-move with
 ## Check
 
 The **Check** page (and `python3 -m niri_settings --check [--json]`, exit status 1 on errors) runs read-only diagnostics: `niri validate` on `config.kdl`, include problems for the managed file, `binds.kdl` and `outputs.kdl`, unloaded sibling `.kdl` files, duplicate keybind chords, and programs referenced by `spawn`/`spawn-sh`/`spawn-at-startup` that are missing from `PATH`. Each finding includes a fix hint. No files are changed from this page.
+
+## Transfer bundles
+
+**Import & Export** writes/reads a JSON bundle containing `managed` (`niri-settings.kdl`), `binds` (`binds.kdl`), `outputs` (`outputs.kdl`) and `display_profiles`. Export never includes `config.kdl` (usually Nix-generated). Import always previews the bundle first; Confirm import validates each changed file, backs it up, writes atomically, validates the combined config, reloads Niri, and rolls back on validation failure.
 
 ## Notes
 

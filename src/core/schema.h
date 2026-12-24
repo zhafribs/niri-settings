@@ -54,6 +54,7 @@ namespace schema {
     std::string keyChord;
     std::string keyAction;
     std::string keyTitle;
+    nlohmann::json props;
     bool explicitDefault = true;
   };
 

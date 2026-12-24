@@ -85,6 +85,58 @@ namespace backend {
     int warnings = 0;
   };
 
+  struct ConfigFileInfo {
+    std::string path;
+    std::string name;
+    std::string kind;
+    std::string content;
+    bool included = false;
+    bool writable = false;
+  };
+
+  struct NiriAction {
+    std::string name;
+    std::string description;
+  };
+
+  struct WindowInfo {
+    int id = 0;
+    std::string appId;
+    std::string title;
+    bool focused = false;
+    bool floating = false;
+  };
+
+  struct LayerInfo {
+    std::string nameSpace;
+    std::string output;
+    std::string layer;
+    std::string keyboardInteractivity;
+  };
+
+  struct ImportItem {
+    std::string key;
+    std::string label;
+    std::string path;
+    bool changed = false;
+    bool exists = false;
+    long long bytes = 0;
+  };
+
+  struct ImportPreview {
+    bool ok = false;
+    std::string message;
+    std::string path;
+    std::vector<ImportItem> items;
+    int profiles = 0;
+  };
+
+  struct DiffResult {
+    bool ok = false;
+    std::string message;
+    std::string diff;
+  };
+
   struct State {
     bool loaded = false;
     std::string error;
@@ -104,6 +156,11 @@ namespace backend {
     AutostartState autostartManaged;
     AutostartState autostartInherited;
     std::vector<DisplayProfile> displayProfiles;
+    std::vector<ConfigFileInfo> configFiles;
+    std::vector<NiriAction> niriActions;
+    std::vector<WindowInfo> windows;
+    std::vector<LayerInfo> layers;
+    bool welcome = false;
     Colors colors;
     float uiScale = 1.0F;
   };
@@ -180,5 +237,23 @@ namespace backend {
       const std::filesystem::path& outputsPath, const std::string& name
   );
   [[nodiscard]] ApplyResult deleteDisplayProfile(const std::string& name);
+  [[nodiscard]] ApplyResult saveFile(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& path, const std::string& content
+  );
+  [[nodiscard]] ApplyResult dismissWelcome();
+  [[nodiscard]] DiffResult backupDiff(const std::filesystem::path& backup);
+  [[nodiscard]] ApplyResult exportBundle(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& destination
+  );
+  [[nodiscard]] ImportPreview previewImport(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& source
+  );
+  [[nodiscard]] ApplyResult applyImport(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const std::string& source
+  );
 
 } // namespace backend

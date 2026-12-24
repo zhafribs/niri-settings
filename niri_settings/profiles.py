@@ -30,6 +30,39 @@ def profiles_path() -> Path:
     return config.state_home() / "niri-settings" / "display-profiles.json"
 
 
+def replace_profiles(profiles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Validate and store imported profile records; returns accepted records."""
+    cleaned: list[dict[str, Any]] = []
+    for profile in profiles:
+        if not isinstance(profile, dict):
+            continue
+        name = profile.get("name")
+        monitors = profile.get("monitors")
+        if not isinstance(name, str) or not name.strip() or not isinstance(monitors, list):
+            continue
+        kept = []
+        for monitor in monitors:
+            if not isinstance(monitor, dict):
+                continue
+            identity = monitor.get("identity")
+            settings = monitor.get("settings")
+            if not isinstance(identity, str) or not isinstance(settings, dict):
+                continue
+            filtered = {key: settings.get(key) for key in PROFILE_KEYS if key in settings}
+            kept.append(
+                {
+                    "name": str(monitor.get("name", "") or ""),
+                    "identity": identity,
+                    "description": str(monitor.get("description", "") or ""),
+                    "settings": filtered,
+                }
+            )
+        if kept:
+            cleaned.append({"name": name.strip(), "auto": bool(profile.get("auto", False)), "monitors": kept})
+    _store(cleaned)
+    return cleaned
+
+
 def _load() -> list[dict[str, Any]]:
     path = profiles_path()
     try:
@@ -265,7 +298,9 @@ def _profile_already_applied(profile: dict[str, Any], outputs: list[dict[str, An
     return True
 
 
-def watch(config_path: Path, managed_path: Path, outputs_path: Path) -> int:
+def watch(
+    config_path: Path, managed_path: Path, outputs_path: Path, persistent: bool = False
+) -> int:
     pid_path = _watch_pid_path()
     pid_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -286,7 +321,10 @@ def watch(config_path: Path, managed_path: Path, outputs_path: Path) -> int:
         while True:
             auto_profiles = [profile for profile in _load() if profile.get("auto")]
             if not auto_profiles:
-                return 0
+                if not persistent:
+                    return 0
+                time.sleep(1.5)
+                continue
             outputs = _current_outputs(outputs_path)
             signature = _watch_signature(outputs)
             if signature != last_signature:

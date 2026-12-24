@@ -260,6 +260,10 @@ bool SettingsWindow::initialize(
       || findPage(m_activePage) == nullptr) {
     m_activePage = m_state.pages.empty() ? "General" : m_state.pages.front().id;
   }
+  if (m_state.welcome && findPage("Welcome") != nullptr
+      && (initialPage == "Overview" || initialPage == "overview" || initialPage.empty())) {
+    m_activePage = "Welcome";
+  }
   if (!m_state.loaded) {
     m_notice = m_state.error.empty() ? "Could not load the Niri backend state." : m_state.error;
     m_noticeError = true;
@@ -765,6 +769,32 @@ void SettingsWindow::reloadState() {
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
   m_keybindRecording.clear();
+  m_newKeyTitle.clear();
+  m_newKeyRepeat = true;
+  m_newKeyAllowLocked = false;
+  m_newKeyAllowInhibiting = true;
+  m_newKeyCooldownMs = 0;
+  m_keybindDraftTitle.clear();
+  m_keybindDraftRepeat = true;
+  m_keybindDraftAllowLocked = false;
+  m_keybindDraftAllowInhibiting = true;
+  m_keybindDraftCooldownMs = 0;
+  m_fileDrafts.clear();
+  m_fileError.clear();
+  m_ruleBuilderAppId.clear();
+  m_ruleBuilderTitle.clear();
+  m_ruleBuilderOpacity.clear();
+  m_ruleBuilderNamespace.clear();
+  m_ruleBuilderFloating = false;
+  m_ruleBuilderMaximized = false;
+  m_ruleBuilderFullscreen = false;
+  m_ruleBuilderBackdrop = false;
+  m_backupDiffPath.clear();
+  m_backupDiffText.clear();
+  m_backupDiffError.clear();
+  m_importPreviewHas = false;
+  m_importPreview = backend::ImportPreview{};
+  m_transferError.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   if (!m_state.loaded) {
@@ -1195,6 +1225,32 @@ void SettingsWindow::applyChanges(bool trialMode) {
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
   m_keybindRecording.clear();
+  m_newKeyTitle.clear();
+  m_newKeyRepeat = true;
+  m_newKeyAllowLocked = false;
+  m_newKeyAllowInhibiting = true;
+  m_newKeyCooldownMs = 0;
+  m_keybindDraftTitle.clear();
+  m_keybindDraftRepeat = true;
+  m_keybindDraftAllowLocked = false;
+  m_keybindDraftAllowInhibiting = true;
+  m_keybindDraftCooldownMs = 0;
+  m_fileDrafts.clear();
+  m_fileError.clear();
+  m_ruleBuilderAppId.clear();
+  m_ruleBuilderTitle.clear();
+  m_ruleBuilderOpacity.clear();
+  m_ruleBuilderNamespace.clear();
+  m_ruleBuilderFloating = false;
+  m_ruleBuilderMaximized = false;
+  m_ruleBuilderFullscreen = false;
+  m_ruleBuilderBackdrop = false;
+  m_backupDiffPath.clear();
+  m_backupDiffText.clear();
+  m_backupDiffError.clear();
+  m_importPreviewHas = false;
+  m_importPreview = backend::ImportPreview{};
+  m_transferError.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
@@ -1219,6 +1275,32 @@ void SettingsWindow::discardChanges() {
   m_keybindDraftChord.clear();
   m_keybindDraftAction.clear();
   m_keybindRecording.clear();
+  m_newKeyTitle.clear();
+  m_newKeyRepeat = true;
+  m_newKeyAllowLocked = false;
+  m_newKeyAllowInhibiting = true;
+  m_newKeyCooldownMs = 0;
+  m_keybindDraftTitle.clear();
+  m_keybindDraftRepeat = true;
+  m_keybindDraftAllowLocked = false;
+  m_keybindDraftAllowInhibiting = true;
+  m_keybindDraftCooldownMs = 0;
+  m_fileDrafts.clear();
+  m_fileError.clear();
+  m_ruleBuilderAppId.clear();
+  m_ruleBuilderTitle.clear();
+  m_ruleBuilderOpacity.clear();
+  m_ruleBuilderNamespace.clear();
+  m_ruleBuilderFloating = false;
+  m_ruleBuilderMaximized = false;
+  m_ruleBuilderFullscreen = false;
+  m_ruleBuilderBackdrop = false;
+  m_backupDiffPath.clear();
+  m_backupDiffText.clear();
+  m_backupDiffError.clear();
+  m_importPreviewHas = false;
+  m_importPreview = backend::ImportPreview{};
+  m_transferError.clear();
   m_autostartError.clear();
   m_pendingResetPage = false;
   m_notice = "Discarded unapplied edits.";
@@ -1375,6 +1457,36 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
     titleRow->addChild(
         ui::button(
             {
+                .text = m_backupDiffPath == backup.path ? "Hide diff" : "Diff",
+                .fontSize = Style::fontSizeMini * scale,
+                .enabled = !backup.target.empty(),
+                .variant = ButtonVariant::Ghost,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick =
+                    [this, path = backup.path]() {
+                      if (m_backupDiffPath == path) {
+                        m_backupDiffPath.clear();
+                        m_backupDiffText.clear();
+                        m_backupDiffError.clear();
+                        requestRebuild();
+                        return;
+                      }
+                      const backend::DiffResult result = backend::backupDiff(path);
+                      m_backupDiffPath = path;
+                      m_backupDiffText = result.diff;
+                      m_backupDiffError = result.ok ? "" : (result.message.empty() ? "Could not load diff." : result.message);
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+    titleRow->addChild(
+        ui::button(
+            {
                 .text = "Restore",
                 .fontSize = Style::fontSizeMini * scale,
                 .enabled = !backup.target.empty(),
@@ -1455,6 +1567,25 @@ std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
             Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
         )
     );
+    if (m_backupDiffPath == backup.path) {
+      if (!m_backupDiffError.empty()) {
+        card->addChild(
+            makeLabel(m_backupDiffError, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::Error))
+        );
+      } else {
+        card->addChild(
+            ui::label(
+                {
+                    .text = m_backupDiffText.empty() ? "No differences." : m_backupDiffText,
+                    .fontSize = Style::fontSizeMini * scale,
+                    .fontFamily = std::string("monospace"),
+                    .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                    .maxLines = 0,
+                }
+            )
+        );
+      }
+    }
     page->addChild(std::move(card));
   }
   return page;
@@ -2333,6 +2464,12 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
     }
     if (m_activePage == "Overview") {
       content->addChild(buildOverviewPage(scale));
+    } else if (m_activePage == "Welcome") {
+      content->addChild(buildWelcomePage(scale));
+    } else if (m_activePage == "Files") {
+      content->addChild(buildFilesPage(scale));
+    } else if (m_activePage == "Transfer") {
+      content->addChild(buildTransferPage(scale));
     } else if (m_activePage == "Displays") {
       content->addChild(buildDisplaysPage(scale));
     } else if (m_activePage == "Keybinds") {

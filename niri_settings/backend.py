@@ -27,6 +27,8 @@ PAGE_META = [
     ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands", "Configuration"),
     ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks", "System"),
     ("System", "System", "settings", "Environment variables and debug options", "System"),
+    ("Files", "Config files", "file-text", "Inspect and edit included config files and companion KDL", "System"),
+    ("Transfer", "Import & Export", "arrow-back-up", "Export or import settings and display profiles with preview", "System"),
     ("Check", "Check", "check", "Missing programs, duplicate shortcuts, include problems and config validation", "System"),
     ("Backups", "Backups", "history", "Restore or delete timestamped configuration backups", "System"),
 ]
@@ -447,7 +449,7 @@ def serialize_binds_file(binds_node: kdl.Node, categories: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def active_keybinds(config_path: Path) -> list[tuple[str, str, str, str]]:
+def active_keybinds(config_path: Path) -> list[dict[str, Any]]:
     path = binds_path(config_path)
     categories: list[str] = []
     if path.exists():
@@ -466,7 +468,7 @@ def active_keybinds(config_path: Path) -> list[tuple[str, str, str, str]]:
             nodes = kdl.load_with_includes(config_path)
         except Exception:
             return []
-    binds: list[tuple[str, str, str, str]] = []
+    binds: list[dict[str, Any]] = []
     bind_index = 0
     for node in nodes:
         if node.name != "binds":
@@ -477,9 +479,89 @@ def active_keybinds(config_path: Path) -> list[tuple[str, str, str, str]]:
             title_text = title if isinstance(title, str) else ""
             description = f"{title_text} · {action}" if title_text else action
             category = categories[bind_index] if bind_index < len(categories) else "Keybinds"
-            binds.append((category, chord.name, action, description))
+            binds.append(
+                {
+                    "category": category,
+                    "chord": chord.name,
+                    "action": action,
+                    "description": description,
+                    "props": dict(chord.props),
+                }
+            )
             bind_index += 1
     return binds
+
+
+def niri_actions() -> list[dict[str, str]]:
+    try:
+        result = config.run_command(["niri", "msg", "action"], timeout=5)
+    except Exception:  # noqa: BLE001
+        return []
+    text = result.stderr or result.stdout
+    actions: list[dict[str, str]] = []
+    in_actions = False
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip() == "Actions:":
+            in_actions = True
+            continue
+        if not in_actions:
+            continue
+        if line.startswith("  ") and not line.startswith("    ") and line.strip():
+            name = line.strip()
+            description = ""
+            if index + 1 < len(lines) and lines[index + 1].startswith("        "):
+                description = lines[index + 1].strip()
+            actions.append({"name": name, "description": description})
+    return actions
+
+
+def niri_windows() -> list[dict[str, Any]]:
+    try:
+        result = config.run_command(["niri", "msg", "--json", "windows"], timeout=5)
+        raw = json.loads(result.stdout) if result.returncode == 0 else []
+    except Exception:  # noqa: BLE001
+        return []
+    windows: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return windows
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        windows.append(
+            {
+                "id": int(item.get("id", 0) or 0),
+                "title": str(item.get("title", "") or ""),
+                "app_id": str(item.get("app_id", "") or ""),
+                "workspace_id": item.get("workspace_id"),
+                "is_focused": bool(item.get("is_focused", False)),
+                "is_floating": bool(item.get("is_floating", False)),
+            }
+        )
+    return windows
+
+
+def niri_layers() -> list[dict[str, Any]]:
+    try:
+        result = config.run_command(["niri", "msg", "--json", "layers"], timeout=5)
+        raw = json.loads(result.stdout) if result.returncode == 0 else []
+    except Exception:  # noqa: BLE001
+        return []
+    layers: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return layers
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        layers.append(
+            {
+                "namespace": str(item.get("namespace", "") or ""),
+                "output": str(item.get("output", "") or ""),
+                "layer": str(item.get("layer", "") or ""),
+                "keyboard_interactivity": str(item.get("keyboard_interactivity", "") or ""),
+            }
+        )
+    return layers
 
 ACTIVE_RAW_SECTIONS = {
     "spawn-at-startup": ("Autostart", "Active startup commands"),
@@ -615,25 +697,26 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         )
         values[key] = state.raw_managed.get(raw_key) or ""
 
-    for index, (category, chord, action, description) in enumerate(active_keybinds(config_path)):
+    for index, bind in enumerate(active_keybinds(config_path)):
         key = f"keybind.{index}"
         options.append(
             {
                 "path": key,
                 "type": "string",
                 "has_default": True,
-                "default": action,
+                "default": bind["action"],
                 "page": "Keybinds",
-                "section": category,
-                "label": chord,
-                "description": description,
-                "chord": chord,
-                "action": action,
+                "section": bind["category"],
+                "label": bind["chord"],
+                "description": bind["description"],
+                "chord": bind["chord"],
+                "action": bind["action"],
+                "props": bind["props"],
                 "niri_kind": "keybind",
                 "form": "keybind",
             }
         )
-        values[key] = action
+        values[key] = bind["action"]
 
     outputs = config.query_outputs()
     config.annotate_outputs(outputs, outputs_path)
@@ -657,6 +740,20 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
     if any(profile.get("auto") for profile in profile_list):
         display_profiles.ensure_watcher(config_path, managed_path, outputs_path)
 
+    welcome = should_show_welcome(managed_path, profile_list)
+    if welcome:
+        pages.insert(
+            0,
+            {
+                "id": "Welcome",
+                "title": "Welcome",
+                "glyph": "sparkles",
+                "description": "First-run overview of what Niri Settings changes and where to start",
+                "group": "",
+                "keywords": "welcome first run setup start onboarding",
+            },
+        )
+
     return {
         "pages": pages,
         "options": options,
@@ -675,6 +772,86 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
         "colors": colors_json(),
         "ui_scale": noctalia_ui_scale(),
         "display_profiles": profile_list,
+        "welcome": welcome,
+        "config_files": config.list_config_files(config_path, managed_path, outputs_path),
+        "niri_actions": niri_actions(),
+        "windows": niri_windows(),
+        "layers": niri_layers(),
+    }
+
+
+def welcome_dismissed_path() -> Path:
+    return config.state_home() / "niri-settings" / "welcome.dismissed"
+
+
+def should_show_welcome(managed_path: Path, profile_list: list[dict[str, Any]]) -> bool:
+    if welcome_dismissed_path().exists():
+        return False
+    return not managed_path.exists() and not profile_list
+
+
+def backend_dismiss_welcome() -> dict[str, Any]:
+    path = welcome_dismissed_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("dismissed\n", encoding="utf-8")
+    except OSError as error:
+        return {"ok": False, "message": f"Could not save welcome state: {error}"}
+    return {"ok": True, "message": "Welcome dismissed."}
+
+
+def backend_save_file(
+    config_path: Path,
+    managed_path: Path,
+    outputs_path: Path,
+    target_path: Path,
+    content: str,
+) -> dict[str, Any]:
+    ok, message = config.save_config_file(
+        config_path, managed_path, outputs_path, target_path, content
+    )
+    if ok:
+        try:
+            if Path(str(target_path)).expanduser().resolve() == outputs_path.resolve():
+                _run_output_save()
+        except OSError:
+            pass
+    return {"ok": ok, "message": message}
+
+
+def backend_backup_diff(backup_path: Path) -> dict[str, Any]:
+    import difflib
+
+    if not config._backup_inside_dir(backup_path) or not backup_path.is_file():  # noqa: SLF001
+        return {"ok": False, "message": "Refusing to read a file outside the backup directory."}
+    meta = backup_path.with_name(backup_path.name + ".meta")
+    try:
+        target = Path(meta.read_text(encoding="utf-8").strip())
+    except OSError:
+        return {"ok": False, "message": "This backup has no recorded target path."}
+    try:
+        snapshot = backup_path.read_text(encoding="utf-8")
+    except OSError as error:
+        return {"ok": False, "message": f"Could not read snapshot: {error}"}
+    try:
+        current = target.read_text(encoding="utf-8") if target.is_file() else ""
+    except OSError:
+        current = ""
+    lines = list(
+        difflib.unified_diff(
+            current.splitlines(),
+            snapshot.splitlines(),
+            fromfile=f"{target.name} (current)",
+            tofile=f"snapshot {backup_path.name}",
+            lineterm="",
+        )
+    )
+    if len(lines) > 400:
+        lines = lines[:400] + ["… diff truncated …"]
+    return {
+        "ok": True,
+        "diff": "\n".join(lines) if lines else "No differences.",
+        "target": str(target),
     }
 
 
@@ -850,9 +1027,12 @@ def backend_apply(
                     del categories[index]
                     continue
                 old_chord = children[index]
+                props_override: dict[str, Any] | None = None
                 if isinstance(value, dict):
                     chord_text = str(value.get("chord", "")).strip()
                     action_text = str(value.get("action", "")).strip()
+                    if isinstance(value.get("props"), dict):
+                        props_override = {str(k): v for k, v in value["props"].items()}
                 else:
                     chord_text = old_chord.name
                     action_text = str(value).strip()
@@ -863,6 +1043,8 @@ def backend_apply(
                     raise ValueError(f"Invalid keybind: {chord_text}")
                 new_chord = parsed_chords[0]
                 new_chord.props = {**old_chord.props, **new_chord.props}
+                if props_override is not None:
+                    new_chord.props = props_override
                 if not new_chord.children:
                     raise ValueError(f"Invalid keybind action: {action_text}")
                 children[index] = new_chord
@@ -876,6 +1058,8 @@ def backend_apply(
                 parsed_chords = kdl.parse(f"{chord_text} {{\n{action_text}\n}}")
                 if len(parsed_chords) != 1 or not parsed_chords[0].children:
                     raise ValueError(f"Invalid new keybind: {chord_text}")
+                if isinstance(bind_new.get("props"), dict):
+                    parsed_chords[0].props = {str(k): v for k, v in bind_new["props"].items()}
                 children.append(parsed_chords[0])
                 categories.append("Custom")
             binds_node.children = children

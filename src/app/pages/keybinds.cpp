@@ -42,6 +42,103 @@ namespace {
     return row;
   }
 
+  std::string bindPropTitle(const nlohmann::json& props) {
+    if (!props.is_object()) {
+      return {};
+    }
+    const auto found = props.find("hotkey-overlay-title");
+    if (found == props.end()) {
+      return {};
+    }
+    if (found->is_null()) {
+      return "null";
+    }
+    return found->is_string() ? found->get<std::string>() : std::string{};
+  }
+
+  bool bindPropBool(const nlohmann::json& props, const char* key, bool fallback) {
+    if (!props.is_object()) {
+      return fallback;
+    }
+    const auto found = props.find(key);
+    if (found != props.end() && found->is_boolean()) {
+      return found->get<bool>();
+    }
+    return fallback;
+  }
+
+  int bindPropInt(const nlohmann::json& props, const char* key, int fallback) {
+    if (!props.is_object()) {
+      return fallback;
+    }
+    const auto found = props.find(key);
+    if (found != props.end() && found->is_number()) {
+      return static_cast<int>(found->get<double>());
+    }
+    return fallback;
+  }
+
+  nlohmann::json buildBindProps(const std::string& title, bool repeat, bool allowLocked,
+                                bool allowInhibiting, int cooldownMs) {
+    nlohmann::json props = nlohmann::json::object();
+    const std::string clean = trim(title);
+    if (clean == "null") {
+      props["hotkey-overlay-title"] = nullptr;
+    } else if (!clean.empty()) {
+      props["hotkey-overlay-title"] = clean;
+    }
+    if (!repeat) {
+      props["repeat"] = false;
+    }
+    if (allowLocked) {
+      props["allow-when-locked"] = true;
+    }
+    if (!allowInhibiting) {
+      props["allow-inhibiting"] = false;
+    }
+    if (cooldownMs > 0) {
+      props["cooldown-ms"] = cooldownMs;
+    }
+    return props;
+  }
+
+  std::string bindPropsSummary(const nlohmann::json& props) {
+    if (!props.is_object()) {
+      return {};
+    }
+    std::string summary;
+    const auto append = [&summary](const std::string& item) {
+      if (!summary.empty()) {
+        summary += " · ";
+      }
+      summary += item;
+    };
+    if (!bindPropBool(props, "repeat", true)) {
+      append("No repeat");
+    }
+    if (bindPropBool(props, "allow-when-locked", false)) {
+      append("Works when locked");
+    }
+    if (!bindPropBool(props, "allow-inhibiting", true)) {
+      append("Ignores inhibitors");
+    }
+    const int cooldown = bindPropInt(props, "cooldown-ms", 0);
+    if (cooldown > 0) {
+      append(std::format("Cooldown {} ms", cooldown));
+    }
+    return summary;
+  }
+
+  std::string actionFromPicker(std::string_view name) {
+    if (name == "spawn") {
+      return "spawn \"firefox\"";
+    }
+    if (name == "spawn-sh") {
+      return "spawn-sh \"command\"";
+    }
+    return std::string(name) + ";";
+  }
+
 } // namespace
 
 std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
@@ -61,6 +158,8 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
     std::string action;
     std::string title;
     std::string category;
+    std::string propsSummary;
+    nlohmann::json props = nlohmann::json::object();
     bool stagedRemove = false;
     bool stagedEdit = false;
     bool editing = false;
@@ -93,6 +192,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
     }
     entry.action = std::move(actionText);
     entry.category = option.section.empty() ? "Keybinds" : option.section;
+    entry.props = option.props.is_object() ? option.props : nlohmann::json::object();
     if (const auto pending = m_pending.find(entry.path); pending != m_pending.end()) {
       if (pending->second.is_null()) {
         entry.stagedRemove = true;
@@ -102,8 +202,12 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
         if (pending->second.contains("action") && pending->second["action"].is_string()) {
           entry.action = pending->second["action"].get<std::string>();
         }
+        if (pending->second.contains("props") && pending->second["props"].is_object()) {
+          entry.props = pending->second["props"];
+        }
       }
     }
+    entry.propsSummary = bindPropsSummary(entry.props);
     entry.editing = m_keybindEditPath == entry.path;
     if (std::ranges::find(categories, entry.category) == categories.end()) {
       categories.push_back(entry.category);
@@ -135,6 +239,145 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
   for (Entry& entry : entries) {
     entry.conflict = !entry.stagedRemove && chordCounts[entry.chord] > 1;
   }
+
+  const auto addActionPicker = [this, scale](Flex& row, bool isNew) {
+    if (m_state.niriActions.empty()) {
+      return;
+    }
+    std::vector<std::string> options;
+    options.reserve(m_state.niriActions.size() + 1);
+    options.push_back("Choose action…");
+    for (const backend::NiriAction& action : m_state.niriActions) {
+      options.push_back(action.name);
+    }
+    row.addChild(
+        ui::select(
+            {
+                .options = std::move(options),
+                .selectedIndex = 0,
+                .fontSize = Style::fontSizeCaption * scale,
+                .controlHeight = Style::controlHeightSm * scale,
+                .glyphSize = Style::fontSizeCaption * scale,
+                .width = 170.0F * scale,
+                .height = Style::controlHeightSm * scale,
+                .onSelectionChanged =
+                    [this, isNew](std::size_t index, std::string_view) {
+                      if (index == 0 || index > m_state.niriActions.size()) {
+                        return;
+                      }
+                      const std::string action =
+                          actionFromPicker(m_state.niriActions[index - 1].name);
+                      if (isNew) {
+                        m_newKeyAction = action;
+                      } else {
+                        m_keybindDraftAction = action;
+                      }
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+  };
+
+  const auto addPropsEditor = [this, scale](Flex& parent, bool isNew) {
+    auto row = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .wrap = true,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        }
+    );
+    row->addChild(
+        ui::input(
+            {
+                .value = isNew ? m_newKeyTitle : m_keybindDraftTitle,
+                .placeholder = "Hotkey overlay title (optional, or null)",
+                .fontSize = Style::fontSizeMini * scale,
+                .controlHeight = Style::controlHeightSm * scale,
+                .horizontalPadding = Style::spaceSm * scale,
+                .clearButtonEnabled = true,
+                .width = 250.0F * scale,
+                .height = Style::controlHeightSm * scale,
+                .onChange =
+                    [this, isNew](const std::string& value) {
+                      if (isNew) {
+                        m_newKeyTitle = value;
+                      } else {
+                        m_keybindDraftTitle = value;
+                      }
+                    },
+            }
+        )
+    );
+    const auto addToggle = [&](std::string_view label, bool checked,
+                               std::function<void(bool)> onChange) {
+      row->addChild(
+          ui::row(
+              {
+                  .align = FlexAlign::Center,
+                  .gap = Style::spaceXs * scale,
+              },
+              makeLabel(label, Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)),
+              ui::toggle(
+                  {
+                      .checked = checked,
+                      .scale = scale,
+                      .onChange = std::move(onChange),
+                  }
+              )
+          )
+      );
+    };
+    addToggle("Repeat", isNew ? m_newKeyRepeat : m_keybindDraftRepeat, [this, isNew](bool value) {
+      if (isNew) {
+        m_newKeyRepeat = value;
+      } else {
+        m_keybindDraftRepeat = value;
+      }
+    });
+    addToggle("Allow when locked", isNew ? m_newKeyAllowLocked : m_keybindDraftAllowLocked,
+              [this, isNew](bool value) {
+                if (isNew) {
+                  m_newKeyAllowLocked = value;
+                } else {
+                  m_keybindDraftAllowLocked = value;
+                }
+              });
+    addToggle("Allow when inhibited", isNew ? m_newKeyAllowInhibiting : m_keybindDraftAllowInhibiting,
+              [this, isNew](bool value) {
+                if (isNew) {
+                  m_newKeyAllowInhibiting = value;
+                } else {
+                  m_keybindDraftAllowInhibiting = value;
+                }
+              });
+    row->addChild(
+        makeLabel("Cooldown", Style::fontSizeMini * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+    );
+    row->addChild(
+        ui::stepper(
+            {
+                .minValue = 0,
+                .maxValue = 5000,
+                .step = 50,
+                .value = isNew ? m_newKeyCooldownMs : m_keybindDraftCooldownMs,
+                .scale = scale,
+                .valueSuffix = " ms",
+                .width = 150.0F * scale,
+                .onValueCommitted =
+                    [this, isNew](int value) {
+                      if (isNew) {
+                        m_newKeyCooldownMs = value;
+                      } else {
+                        m_keybindDraftCooldownMs = value;
+                      }
+                    },
+            }
+        )
+    );
+    parent.addChild(std::move(row));
+  };
 
   const auto matchesQuery = [this](const Entry& entry) {
     if (m_searchQuery.empty()) {
@@ -306,6 +549,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
             }
         )
     );
+    addActionPicker(*editRow, false);
     editRow->addChild(
         ui::input(
             {
@@ -343,10 +587,20 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                       m_pending[m_keybindEditPath] = nlohmann::json{
                           {"chord", trim(m_keybindDraftChord)},
                           {"action", trim(m_keybindDraftAction)},
+                          {"props",
+                           buildBindProps(
+                               m_keybindDraftTitle, m_keybindDraftRepeat, m_keybindDraftAllowLocked,
+                               m_keybindDraftAllowInhibiting, m_keybindDraftCooldownMs
+                           )},
                       };
                       m_keybindEditPath.clear();
                       m_keybindDraftChord.clear();
                       m_keybindDraftAction.clear();
+                      m_keybindDraftTitle.clear();
+                      m_keybindDraftRepeat = true;
+                      m_keybindDraftAllowLocked = false;
+                      m_keybindDraftAllowInhibiting = true;
+                      m_keybindDraftCooldownMs = 0;
                       m_keybindRecording.clear();
                       m_notice = "Keybind edit staged. Review and press Apply.";
                       m_noticeError = false;
@@ -371,6 +625,11 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                       m_keybindEditPath.clear();
                       m_keybindDraftChord.clear();
                       m_keybindDraftAction.clear();
+                      m_keybindDraftTitle.clear();
+                      m_keybindDraftRepeat = true;
+                      m_keybindDraftAllowLocked = false;
+                      m_keybindDraftAllowInhibiting = true;
+                      m_keybindDraftCooldownMs = 0;
                       m_keybindRecording.clear();
                       requestRebuild();
                     },
@@ -378,6 +637,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
         )
     );
     editor->addChild(std::move(editRow));
+    addPropsEditor(*editor, false);
     page->addChild(std::move(editor));
   }
 
@@ -500,6 +760,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
           }
       )
   );
+  addActionPicker(*addRow, true);
   addRow->addChild(
       ui::input(
           {
@@ -540,9 +801,19 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                     m_pending["keybind.new"] = nlohmann::json{
                         {"chord", trim(m_newKeyChord)},
                         {"action", trim(m_newKeyAction)},
+                        {"props",
+                         buildBindProps(
+                             m_newKeyTitle, m_newKeyRepeat, m_newKeyAllowLocked,
+                             m_newKeyAllowInhibiting, m_newKeyCooldownMs
+                         )},
                     };
                     m_newKeyChord.clear();
                     m_newKeyAction.clear();
+                    m_newKeyTitle.clear();
+                    m_newKeyRepeat = true;
+                    m_newKeyAllowLocked = false;
+                    m_newKeyAllowInhibiting = true;
+                    m_newKeyCooldownMs = 0;
                     m_keybindRecording.clear();
                     m_notice = "Keybind staged. Review and press Apply.";
                     m_noticeError = false;
@@ -552,6 +823,7 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
       )
   );
   addCard->addChild(std::move(addRow));
+  addPropsEditor(*addCard, true);
   page->addChild(std::move(addCard));
 
   if (entries.empty()) {
@@ -706,6 +978,18 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
             )
         );
       }
+      if (!entry.propsSummary.empty()) {
+        copy->addChild(
+            ui::label(
+                {
+                    .text = entry.propsSummary,
+                    .fontSize = Style::fontSizeMini * scale,
+                    .color = colorSpecFromRole(ColorRole::Primary),
+                    .maxLines = 2,
+                }
+            )
+        );
+      }
       row->addChild(std::move(copy));
 
       auto actions = ui::row(
@@ -749,10 +1033,16 @@ std::unique_ptr<Node> SettingsWindow::buildKeybindsPage(float scale) {
                     .styleRadius = Style::radiusMd,
                     .styleRadiusScale = scale,
                     .onClick =
-                        [this, path = entry.path, chord = entry.chord, action = entry.action]() {
+                        [this, path = entry.path, chord = entry.chord, action = entry.action,
+                         props = entry.props]() {
                           m_keybindEditPath = path;
                           m_keybindDraftChord = chord;
                           m_keybindDraftAction = action;
+                          m_keybindDraftTitle = bindPropTitle(props);
+                          m_keybindDraftRepeat = bindPropBool(props, "repeat", true);
+                          m_keybindDraftAllowLocked = bindPropBool(props, "allow-when-locked", false);
+                          m_keybindDraftAllowInhibiting = bindPropBool(props, "allow-inhibiting", true);
+                          m_keybindDraftCooldownMs = bindPropInt(props, "cooldown-ms", 0);
                           m_keybindRecording.clear();
                           requestRebuild();
                         },

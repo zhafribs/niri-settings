@@ -244,6 +244,9 @@ namespace schema {
         readString("chord", option.keyChord);
         readString("action", option.keyAction);
         readString("title", option.keyTitle);
+        if (const auto props = entry.find("props"); props != entry.end() && props->is_object()) {
+          option.props = *props;
+        }
         if (const auto hasDefault = entry.find("has_default");
             hasDefault != entry.end() && hasDefault->is_boolean()) {
           option.explicitDefault = hasDefault->get<bool>();
