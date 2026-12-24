@@ -5,6 +5,7 @@
 #include "core/log.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -82,6 +83,23 @@ namespace {
         "--managed", managedPath.string(),
         "--outputs", outputsPath.string(),
     };
+  }
+
+  nlohmann::json runJson(
+      const std::vector<std::string>& args, std::chrono::milliseconds timeout, std::string& error,
+      bool requireOk = true
+  ) {
+    const command::Result result = command::run(args, timeout);
+    if (requireOk && !result.ok()) {
+      error = !result.err.empty() ? result.err : !result.out.empty() ? result.out : "backend failed";
+      return nlohmann::json();
+    }
+    try {
+      return nlohmann::json::parse(result.out);
+    } catch (const std::exception&) {
+      error = !result.err.empty() ? result.err : result.out.empty() ? "backend returned invalid JSON" : result.out;
+      return nlohmann::json();
+    }
   }
 
 } // namespace
@@ -199,6 +217,136 @@ namespace backend {
     if (!out.ok) {
       kLog.warn("apply failed: {}", out.message);
     }
+    return out;
+  }
+
+  TrialResult trialApply(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const nlohmann::json& pending
+  ) {
+    TrialResult out;
+    const std::filesystem::path payload =
+        std::filesystem::temp_directory_path() /
+        std::format("niri-settings-trial-{}-{}.json", static_cast<long>(::getpid()),
+                    std::chrono::steady_clock::now().time_since_epoch().count());
+    std::string error;
+    if (!files::writeTextAtomic(payload, nlohmann::json{{"values", pending}}.dump(), &error)) {
+      out.message = "Could not write backend request: " + error;
+      return out;
+    }
+    std::vector<std::string> args = {backendExecutable(), "--backend-trial-apply", payload.string()};
+    const auto paths = stateArgs(configPath, managedPath, outputsPath);
+    args.insert(args.end(), paths.begin(), paths.end());
+    const command::Result result = command::run(args, std::chrono::seconds(35));
+    std::error_code ec;
+    std::filesystem::remove(payload, ec);
+    try {
+      const nlohmann::json document = nlohmann::json::parse(result.out);
+      out.ok = document.value("ok", false);
+      out.message = document.value("message", "");
+      out.id = document.value("trial_id", "");
+      out.deadlineMs = document.value("trial_deadline_ms", 0LL);
+      if (!out.ok && out.message.empty()) {
+        out.message = result.err.empty() ? "backend failed" : result.err;
+      }
+    } catch (const std::exception&) {
+      out.message = !result.err.empty() ? result.err : result.out.empty() ? "backend failed" : result.out;
+    }
+    return out;
+  }
+
+  TrialResult trialKeep(const std::filesystem::path& configPath, const std::string& id) {
+    TrialResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-trial-keep", id, "--config", configPath.string()};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  TrialResult trialRestore(const std::filesystem::path& configPath, const std::string& id) {
+    TrialResult out;
+    std::string error;
+    std::vector<std::string> args = {
+        backendExecutable(), "--backend-trial-restore", id, "--config", configPath.string()
+    };
+    const nlohmann::json document = runJson(args, std::chrono::seconds(15), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  TrialPending trialPending(const std::filesystem::path& configPath) {
+    TrialPending pending;
+    std::string error;
+    std::vector<std::string> args = {
+        backendExecutable(), "--backend-trial-pending", "--config", configPath.string()
+    };
+    const nlohmann::json document = runJson(args, std::chrono::seconds(5), error);
+    if (!document.is_object()) {
+      return pending;
+    }
+    pending.active = document.value("active", false);
+    pending.id = document.value("id", "");
+    pending.deadlineMs = document.value("deadline_ms", 0LL);
+    return pending;
+  }
+
+  TrialOutcome trialOutcome(const std::string& id) {
+    TrialOutcome outcome;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-trial-outcome", id};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(5), error);
+    if (!document.is_object()) {
+      return outcome;
+    }
+    outcome.ended = document.value("ended", false);
+    outcome.restored = document.value("restored", false);
+    outcome.kept = document.value("kept", false);
+    outcome.reason = document.value("reason", "");
+    return outcome;
+  }
+
+  std::vector<BackupInfo> listBackups() {
+    std::vector<BackupInfo> backups;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-backups"};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error);
+    if (!document.is_array()) {
+      return backups;
+    }
+    for (const nlohmann::json& entry : document) {
+      if (!entry.is_object()) {
+        continue;
+      }
+      BackupInfo info;
+      info.path = entry.value("path", std::string{});
+      info.target = entry.value("target", std::string{});
+      info.size = entry.value("size", static_cast<std::uintmax_t>(0));
+      info.mtime = static_cast<long long>(entry.value("mtime", 0.0));
+      backups.push_back(std::move(info));
+    }
+    return backups;
+  }
+
+  ApplyResult restoreBackup(const std::filesystem::path& backup) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-backup-restore", backup.string()};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(15), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
+    return out;
+  }
+
+  ApplyResult deleteBackup(const std::filesystem::path& backup) {
+    ApplyResult out;
+    std::string error;
+    std::vector<std::string> args = {backendExecutable(), "--backend-backup-delete", backup.string()};
+    const nlohmann::json document = runJson(args, std::chrono::seconds(10), error, false);
+    out.ok = document.value("ok", false);
+    out.message = document.value("message", error);
     return out;
   }
 

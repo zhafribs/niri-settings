@@ -530,23 +530,91 @@ def validate_kdl(path: Path, content: str) -> tuple[bool, str]:
         tmp.unlink(missing_ok=True)
 
 
+def backup_dir() -> Path:
+    return state_home() / "niri-settings" / "backups"
+
+
 def backup_file(path: Path) -> None:
-    if not path.exists():
+    if not path.exists() or path.is_symlink():
         return
-    backup_dir = state_home() / "niri-settings" / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    shutil.copy2(path, backup_dir / f"{path.name}.{stamp}.bak")
+    directory = backup_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    backup = directory / f"{path.name}.{stamp}.bak"
+    shutil.copy2(path, backup)
+    backup.with_name(backup.name + ".meta").write_text(str(path.resolve()), encoding="utf-8")
+
+
+def list_backups() -> list[dict[str, Any]]:
+    directory = backup_dir()
+    if not directory.is_dir():
+        return []
+    items: list[dict[str, Any]] = []
+    for path in directory.iterdir():
+        if not path.is_file() or not path.name.endswith(".bak"):
+            continue
+        meta = path.with_name(path.name + ".meta")
+        target = ""
+        try:
+            target = meta.read_text(encoding="utf-8").strip() if meta.is_file() else ""
+        except OSError:
+            target = ""
+        items.append({"path": str(path), "target": target, "size": path.stat().st_size, "mtime": path.stat().st_mtime})
+    items.sort(key=lambda item: float(item.get("mtime", 0)), reverse=True)
+    return items
+
+
+def _backup_inside_dir(path: Path) -> bool:
+    try:
+        resolved = path.resolve()
+        return resolved.parent == backup_dir().resolve() and resolved.name.endswith(".bak")
+    except OSError:
+        return False
+
+
+def restore_backup(backup_path: Path) -> tuple[bool, str]:
+    if not _backup_inside_dir(backup_path) or not backup_path.is_file():
+        return False, "Refusing to restore a file outside the backup directory."
+    meta = backup_path.with_name(backup_path.name + ".meta")
+    if not meta.is_file():
+        return False, "This backup has no recorded target path."
+    target_text = meta.read_text(encoding="utf-8").strip()
+    if not target_text:
+        return False, "This backup has no recorded target path."
+    target = Path(target_text)
+    content = backup_path.read_text(encoding="utf-8")
+    if target.is_file():
+        backup_file(target)
+    write_atomic(target, content)
+    return True, f"Restored {target.name} from backup."
+
+
+def delete_backup(backup_path: Path) -> tuple[bool, str]:
+    if not _backup_inside_dir(backup_path):
+        return False, "Refusing to delete a file outside the backup directory."
+    backup_path.unlink(missing_ok=True)
+    backup_path.with_name(backup_path.name + ".meta").unlink(missing_ok=True)
+    return True, f"Deleted backup {backup_path.name}."
+
+
+def _writable_target(path: Path) -> Path:
+    if path.is_symlink():
+        try:
+            return path.resolve(strict=False)
+        except OSError:
+            return path
+    return path
 
 
 def write_atomic(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    target = _writable_target(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
-        os.replace(tmp, path)
+        os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
 

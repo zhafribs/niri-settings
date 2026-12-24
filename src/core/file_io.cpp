@@ -155,12 +155,12 @@ namespace files {
 
   std::filesystem::path stateDirectory() {
     if (const char* xdg = std::getenv("XDG_STATE_HOME"); xdg != nullptr && xdg[0] != '\0') {
-      return std::filesystem::path(xdg) / "umbriel-settings";
+      return std::filesystem::path(xdg) / "niri-settings";
     }
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
-      return std::filesystem::path(home) / ".local" / "state" / "umbriel-settings";
+      return std::filesystem::path(home) / ".local" / "state" / "niri-settings";
     }
-    return std::filesystem::path(".") / ".umbriel-settings-state";
+    return std::filesystem::path(".") / ".niri-settings-state";
   }
 
   std::filesystem::path backupDirectory() { return stateDirectory() / "backups"; }

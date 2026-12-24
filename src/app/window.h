@@ -2,11 +2,14 @@
 
 #include "app/assets.h"
 #include "core/backend.h"
+#include "core/timer_manager.h"
 #include "render/animation/animation_manager.h"
 #include "render/scene/input_dispatcher.h"
 #include "ui/controls/scroll_view.h"
 
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -59,11 +62,27 @@ private:
   void resizeSceneChrome(float width, float height);
   void requestRebuild();
   void reloadState();
-  void applyChanges();
+  void openReview();
+  void applyChanges(bool trialMode = false);
+  void tryChanges();
   void discardChanges();
+  [[nodiscard]] bool canTryDisplays() const;
+  void keepTrial();
+  void revertTrial();
+  void updateTrialState();
+  void adoptPendingTrial();
+  void resetTrialState();
+  void refreshLiveState();
+  void scheduleDraftSave();
+  [[nodiscard]] static std::filesystem::path draftPath();
+  void saveDraft();
+  void restoreDraft();
+  void clearDraft();
   [[nodiscard]] bool hasPendingChanges() const noexcept { return !m_pending.empty(); }
   [[nodiscard]] const backend::Page* findPage(std::string_view id) const;
   [[nodiscard]] bool optionMatchesSearch(const schema::Option& option) const;
+  [[nodiscard]] std::unique_ptr<Node> buildReviewPage(float scale);
+  [[nodiscard]] std::unique_ptr<Node> buildBackupsPage(float scale);
 
   std::unique_ptr<Flex> buildHeader(Renderer& renderer, float scale);
   std::unique_ptr<Flex> buildFilterRow(float scale);
@@ -106,6 +125,15 @@ private:
   bool m_rebuildRequested = false;
   std::string m_notice;
   bool m_noticeError = false;
+  bool m_reviewOpen = false;
+  bool m_draftRestoring = false;
+  std::filesystem::path m_pendingDeleteBackup;
+  std::string m_trialId;
+  long long m_trialDeadlineMs = 0;
+  int m_trialShownSeconds = -1;
+  Timer m_draftTimer;
+  Timer m_liveTimer;
+  Timer m_trialTimer;
   bool m_pointerInside = false;
   float m_lastWidth = 0.0F;
   float m_lastHeight = 0.0F;

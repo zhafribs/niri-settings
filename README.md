@@ -22,12 +22,28 @@ For example, in `~/.config/niri/config.kdl` after `binds`, `window-rule`, `inclu
 
 Apply flow:
 
-1. Edits are staged in memory.
+1. Edits are staged and autosaved as a draft under
+   `$XDG_STATE_HOME/niri-settings/draft.json`; closing the window keeps them for
+   the next launch (a banner confirms when a draft is restored). Ctrl+S opens
+   review, then confirms Apply.
 2. **Apply** generates the managed KDL file and validates a temporary candidate with `niri validate -c`.
 3. The current managed file (and outputs file when changed) is backed up under
    `$XDG_STATE_HOME/niri-settings/backups/`.
 4. The candidate is written atomically.
 5. `niri msg action load-config-file` reloads the compositor.
+
+On the Displays page, pending display-only changes can be tested with **Try**
+instead of Apply. Try arms a 30-second detached rollback watcher, applies the
+output changes without touching the shared output-save state, and shows
+**Keep** / **Go back** controls. Leaving the trial unanswered restores the
+previous `outputs.kdl` automatically and reloads Niri; Keep runs the shared
+`niri-output-save` sync.
+
+The **Backups** page lists timestamped snapshots from
+`$XDG_STATE_HOME/niri-settings/backups/`, with Restore (reloads Niri, and
+re-syncs shared outputs when `outputs.kdl` is restored) and two-step Delete.
+Ctrl+R reloads files from disk and Ctrl+F focuses search. Displays and Keybinds
+refresh live every 1.5 seconds while there are no pending edits.
 
 Niri merges included config files field by field. Booleans written as bare flags in Niri's own syntax (`numlock`, `prefer-no-csd`, `tap`, ...) can only be enabled by an include; there is no explicit `false` syntax. Unchecking one removes it from `niri-settings.kdl`; it becomes disabled only if no earlier config file enables it.
 
@@ -42,9 +58,10 @@ Niri merges included config files field by field. Booleans written as bare flags
 | Animations | Global on/off and slowdown, per-animation KDL bodies |
 | System | Environment variables and all debug options |
 | Displays | Per-output enabled, mode/refresh, scale, transform, position, focus-at-startup; writes `$XDG_CONFIG_HOME/niri/outputs.kdl` and syncs shared outputs |
-| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category; search, edit chord/action, remove, or add a new binding (validated with `niri validate` before saving) |
+| Keybinds | Active keybinds from `~/.config/niri/binds.kdl`, grouped by category; search, edit chord/action, remove, or stage a new binding (validated with `niri validate` on Apply); header button opens the file with GIO |
 | Autostart | Managed `spawn-at-startup` and `spawn-sh-at-startup` entries |
 | Rules & KDL | Managed `window-rule`, `layer-rule`, `workspace` blocks |
+| Backups | Timestamped snapshots of managed/outputs/keybind files; restore or delete |
 
 The full setting catalog is listed in [docs/SETTINGS.md](docs/SETTINGS.md) and can be printed with:
 

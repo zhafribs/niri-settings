@@ -25,6 +25,7 @@ PAGE_META = [
     ("Keybinds", "Keybinds", "keyboard", "Active keybinds from the Niri config"),
     ("Autostart", "Autostart", "rocket", "Managed spawn-at-startup commands"),
     ("KDL", "Rules & KDL", "window", "Window/layer rules and named workspace blocks"),
+    ("Backups", "Backups", "history", "Restore or delete timestamped configuration backups"),
 ]
 TRANSFORMS = ["normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"]
 
@@ -556,6 +557,7 @@ def backend_state(config_path: Path, managed_path: Path, outputs_path: Path) -> 
 def backend_apply(
     config_path: Path, managed_path: Path, outputs_path: Path, payload: dict[str, Any]
 ) -> dict[str, Any]:
+    trial_mode = bool(payload.get("trial"))
     state = config.ConfigState(config_path, managed_path, outputs_path)
     state.load()
     merged = copy.deepcopy(state.managed)
@@ -764,19 +766,117 @@ def backend_apply(
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "unknown error"
             return {"ok": True, "message": f"Saved, but Niri reload failed: {detail}"}
-        if outputs_changed:
-            savers = Path.home() / "nixos-btw" / "scripts" / "desktop" / "niri-output-save"
-            command = shutil.which("niri-output-save")
-            if command:
-                cmd = [command]
-            elif savers.exists():
-                cmd = [sys.executable, str(savers)]
-            else:
-                cmd = []
-            if cmd:
-                try:
-                    subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
-                except Exception:
-                    pass
+        if outputs_changed and not trial_mode:
+            _run_output_save()
         return {"ok": True, "message": "Saved and reloaded Niri."}
     return {"ok": True, "message": "Nothing to apply."}
+
+
+def _run_output_save() -> None:
+    savers = Path.home() / "nixos-btw" / "scripts" / "desktop" / "niri-output-save"
+    command = shutil.which("niri-output-save")
+    if command:
+        cmd = [command]
+    elif savers.exists():
+        cmd = [sys.executable, str(savers)]
+    else:
+        cmd = []
+    if cmd:
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+        except Exception:
+            pass
+
+
+def backend_trial_apply(
+    config_path: Path, managed_path: Path, outputs_path: Path, payload: dict[str, Any]
+) -> dict[str, Any]:
+    from . import trial
+
+    values = payload.get("values")
+    if not isinstance(values, dict) or not values:
+        return {"ok": False, "message": "Nothing to try."}
+    if any(not str(key).startswith("display.") for key in values):
+        return {"ok": False, "message": "Try applies display changes only."}
+    if all(value is None for value in values.values()):
+        return {"ok": False, "message": "Nothing to try."}
+    try:
+        token = trial.arm(config_path, outputs_path)
+    except Exception as error:
+        return {"ok": False, "message": f"Could not start the display trial: {error}"}
+    result = backend_apply(config_path, managed_path, outputs_path, {**payload, "trial": True})
+    if not result.get("ok") or result.get("message") == "Nothing to apply.":
+        trial.restore_now(token["id"], config_path)
+        if result.get("ok"):
+            return {"ok": False, "message": "Nothing to try."}
+        return result
+    result["trial_id"] = token["id"]
+    result["trial_deadline_ms"] = token["deadline_ms"]
+    return result
+
+
+def backend_trial_keep(config_path: Path, trial_id: str) -> dict[str, Any]:
+    from . import trial
+
+    token = trial.keep(trial_id, config_path)
+    if token is None:
+        return {"ok": False, "message": "The display trial already ended."}
+    _run_output_save()
+    return {"ok": True, "message": "Kept the display changes."}
+
+
+def backend_trial_restore(config_path: Path, trial_id: str) -> dict[str, Any]:
+    from . import trial
+
+    if not trial.restore_now(trial_id, config_path):
+        return {"ok": False, "message": "The display trial already ended."}
+    return {"ok": True, "message": "Restored the previous display settings."}
+
+
+def backend_trial_pending(config_path: Path) -> dict[str, Any]:
+    from . import trial
+
+    return trial.pending(config_path)
+
+
+def backend_trial_outcome(trial_id: str) -> dict[str, Any]:
+    from . import trial
+
+    return trial.outcome(trial_id)
+
+
+def backend_backups() -> list[dict[str, Any]]:
+    return config.list_backups()
+
+
+def _reload_niri() -> str:
+    try:
+        result = config.run_command(["niri", "msg", "action", "load-config-file"])
+    except Exception as error:  # noqa: BLE001
+        return str(error)
+    if result.returncode != 0:
+        return (result.stderr or result.stdout).strip() or "unknown error"
+    return ""
+
+
+def backend_backup_restore(backup_path: Path) -> dict[str, Any]:
+    ok, message = config.restore_backup(backup_path)
+    if not ok:
+        return {"ok": False, "message": message}
+    target_name = ""
+    try:
+        meta = backup_path.with_name(backup_path.name + ".meta")
+        target_name = Path(meta.read_text(encoding="utf-8").strip()).name
+    except OSError:
+        target_name = ""
+    reload_error = _reload_niri()
+    if target_name == "outputs.kdl" and not reload_error:
+        _run_output_save()
+    if reload_error:
+        message += f" Niri reload failed: {reload_error}"
+    return {"ok": True, "message": message}
+
+
+def backend_backup_delete(backup_path: Path) -> dict[str, Any]:
+    ok, message = config.delete_backup(backup_path)
+    return {"ok": ok, "message": message}

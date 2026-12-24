@@ -3,6 +3,8 @@
 #include "app/palette.h"
 #include "app/schema_form.h"
 #include "core/backend.h"
+#include "core/command.h"
+#include "core/file_io.h"
 #include "core/input/key_modifiers.h"
 #include "core/log.h"
 #include "render/core/renderer.h"
@@ -30,7 +32,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <format>
 #include <numbers>
 #include <string>
@@ -72,6 +76,43 @@ namespace {
       std::swap(lowerBound, upperBound);
     }
     return std::clamp(value, lowerBound, upperBound);
+  }
+
+  std::string displayPath(const std::filesystem::path& path) {
+    std::string text = path.string();
+    if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
+      const std::string prefix(home);
+      if (text == prefix) {
+        return "~";
+      }
+      if (text.starts_with(prefix + "/")) {
+        return "~" + text.substr(prefix.size());
+      }
+    }
+    return text;
+  }
+
+  std::string formatBackupBytes(std::uintmax_t bytes) {
+    if (bytes < 1024) {
+      return std::format("{} B", bytes);
+    }
+    if (bytes < 1024 * 1024) {
+      return std::format("{:.1f} KB", static_cast<double>(bytes) / 1024.0);
+    }
+    return std::format("{:.1f} MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  }
+
+  std::string formatPendingValue(const nlohmann::json& value) {
+    if (value.is_null()) {
+      return "default";
+    }
+    if (value.is_string()) {
+      return value.get<std::string>();
+    }
+    if (value.is_boolean()) {
+      return value.get<bool>() ? "true" : "false";
+    }
+    return value.dump();
   }
 
   std::unique_ptr<Label> makeLabel(
@@ -253,7 +294,10 @@ namespace {
 } // namespace
 
 SettingsWindow::SettingsWindow() = default;
-SettingsWindow::~SettingsWindow() { destroyWindow(); }
+SettingsWindow::~SettingsWindow() {
+  saveDraft();
+  destroyWindow();
+}
 
 bool SettingsWindow::initialize(
     WaylandConnection& wayland, RenderContext& renderContext, float uiScale, backend::State state,
@@ -275,6 +319,8 @@ bool SettingsWindow::initialize(
     m_notice = m_state.warning;
     m_noticeError = false;
   }
+  restoreDraft();
+  adoptPendingTrial();
 
   if (!m_wayland->hasXdgShell()) {
     kLog.error("the compositor does not expose xdg-shell");
@@ -361,11 +407,13 @@ bool SettingsWindow::initialize(
   m_focusSearchOnRebuild = true;
   m_surface->requestLayout();
   m_wayland->activateSurface(m_surface->wlSurface());
+  m_liveTimer.startRepeating(std::chrono::milliseconds(1500), [this]() { refreshLiveState(); });
   return true;
 }
 
 void SettingsWindow::setOnClose(std::function<void()> callback) { m_onClose = std::move(callback); }
 void SettingsWindow::close() {
+  saveDraft();
   if (m_onClose) {
     m_onClose();
   }
@@ -402,6 +450,7 @@ void SettingsWindow::requestRebuild() {
   if (m_surface == nullptr) {
     return;
   }
+  scheduleDraftSave();
   m_rebuildRequested = true;
   m_surface->requestLayout();
 }
@@ -459,9 +508,91 @@ bool SettingsWindow::optionMatchesSearch(const schema::Option& option) const {
       || containsInsensitive(option.description, m_searchQuery);
 }
 
+std::filesystem::path SettingsWindow::draftPath() { return files::stateDirectory() / "draft.json"; }
+
+void SettingsWindow::scheduleDraftSave() {
+  if (m_draftRestoring) {
+    return;
+  }
+  m_draftTimer.start(std::chrono::milliseconds(250), [this]() { saveDraft(); });
+}
+
+void SettingsWindow::saveDraft() {
+  if (m_draftRestoring) {
+    return;
+  }
+  const auto path = draftPath();
+  if (m_pending.empty()) {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    return;
+  }
+  nlohmann::json pending = nlohmann::json::object();
+  for (const auto& [key, value] : m_pending) {
+    pending[key] = value;
+  }
+  const nlohmann::json draft{
+      {"version", 1},
+      {"config", m_state.configPath.string()},
+      {"pending", std::move(pending)},
+  };
+  std::string error;
+  if (!files::writeTextAtomic(path, draft.dump(), &error)) {
+    kLog.warn("could not save draft: {}", error);
+    return;
+  }
+  std::error_code ec;
+  std::filesystem::permissions(
+      path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+      std::filesystem::perm_options::replace, ec
+  );
+}
+
+void SettingsWindow::clearDraft() {
+  m_draftTimer.stop();
+  std::error_code ec;
+  std::filesystem::remove(draftPath(), ec);
+}
+
+void SettingsWindow::restoreDraft() {
+  std::string text;
+  if (!files::readText(draftPath(), text, nullptr)) {
+    return;
+  }
+  nlohmann::json draft;
+  try {
+    draft = nlohmann::json::parse(text);
+  } catch (const nlohmann::json::exception&) {
+    clearDraft();
+    return;
+  }
+  if (!draft.is_object() || draft.value("config", std::string{}) != m_state.configPath.string()) {
+    return;
+  }
+  const auto found = draft.find("pending");
+  if (found == draft.end() || !found->is_object()) {
+    clearDraft();
+    return;
+  }
+  m_pending.clear();
+  for (const auto& [key, value] : found->items()) {
+    if (!key.empty()) {
+      m_pending[key] = value;
+    }
+  }
+  if (m_pending.empty()) {
+    clearDraft();
+    return;
+  }
+  const std::string restoredNotice = "Restored unsaved changes from the previous session.";
+  m_notice = m_notice.empty() ? restoredNotice : m_notice + "\n" + restoredNotice;
+}
+
 void SettingsWindow::reloadState() {
   m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
   m_pending.clear();
+  clearDraft();
+  m_reviewOpen = false;
   if (!m_state.loaded) {
     m_notice = m_state.error;
     m_noticeError = true;
@@ -475,24 +606,614 @@ void SettingsWindow::reloadState() {
   requestRebuild();
 }
 
-void SettingsWindow::applyChanges() {
-  if (m_pending.empty()) {
+void SettingsWindow::openReview() {
+  if (!hasPendingChanges()) {
     return;
   }
-  backend::ApplyResult result =
-      backend::apply(m_state.configPath, m_state.managedPath, m_state.outputsPath, m_pending);
-  m_notice = result.message;
-  m_noticeError = !result.ok;
-  m_pending.clear();
+  m_reviewOpen = true;
+  m_contentScrollState.offset = 0.0F;
+  requestRebuild();
+}
+
+std::unique_ptr<Node> SettingsWindow::buildReviewPage(float scale) {
+  auto page = ui::column(
+      {
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceMd * scale,
+          .padding = Style::spaceMd * scale,
+      }
+  );
+  page->addChild(
+      makeLabel(
+          "Nothing has been written yet. Review the pending changes below before confirming.",
+          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      )
+  );
+  auto card = ui::column(
+      {
+          .align = FlexAlign::Stretch,
+          .gap = 2.0F * scale,
+          .padding = Style::spaceMd * scale,
+          .fill = colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.30F),
+          .styleRadius = Style::radiusMd,
+          .styleRadiusScale = scale,
+          .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.45F),
+          .borderWidth = Style::borderWidth,
+      }
+  );
+  const auto optionFor = [this](const std::string& path) -> const schema::Option* {
+    const auto found = m_state.catalog.byPath.find(path);
+    if (found == m_state.catalog.byPath.end()) {
+      return nullptr;
+    }
+    return &m_state.catalog.options[found->second];
+  };
+  const auto oldValueFor = [this](const schema::Option* option, const std::string& path) {
+    const auto found = m_state.values.find(path);
+    if (found != m_state.values.end()) {
+      return found->second;
+    }
+    if (option != nullptr && option->hasDefault) {
+      return option->defaultValue;
+    }
+    return nlohmann::json();
+  };
+  const auto addTitle = [&card, scale](const std::string& text, ColorRole role = ColorRole::OnSurface) {
+    card->addChild(makeLabel(text, Style::fontSizeCaption * scale, colorSpecFromRole(role), FontWeight::Bold));
+  };
+  const auto addDetail = [&card, scale](const std::string& text) {
+    card->addChild(
+        makeLabel(text, Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant))
+    );
+  };
+
+  std::vector<std::string> keys;
+  keys.reserve(m_pending.size());
+  for (const auto& [key, value] : m_pending) {
+    (void)value;
+    keys.push_back(key);
+  }
+  std::ranges::sort(keys);
+  for (const std::string& path : keys) {
+    const nlohmann::json& value = m_pending.at(path);
+    const schema::Option* option = optionFor(path);
+    if (path == "keybind.new") {
+      if (value.is_object()) {
+        const std::string chord = value.value("chord", std::string{});
+        const std::string action = value.value("action", std::string{});
+        addTitle(std::format("Add keybind · {}", chord));
+        addDetail(action);
+      } else {
+        addTitle("Add keybind");
+        addDetail(formatPendingValue(value));
+      }
+      continue;
+    }
+    if (path.starts_with("keybind.")) {
+      const std::string oldChord = option != nullptr
+          ? (option->keyChord.empty() ? option->label : option->keyChord)
+          : std::string{"?"};
+      std::string oldAction = option != nullptr ? option->keyAction : std::string{};
+      if (oldAction.empty()) {
+        const auto found = m_state.values.find(path);
+        if (found != m_state.values.end()) {
+          oldAction = formatPendingValue(found->second);
+        }
+      }
+      if (value.is_null()) {
+        addTitle(std::format("Remove keybind · {}", oldChord), ColorRole::Error);
+        addDetail(oldAction);
+        continue;
+      }
+      std::string newChord = oldChord;
+      std::string newAction = oldAction;
+      if (value.is_object()) {
+        newChord = value.value("chord", oldChord);
+        newAction = value.value("action", oldAction);
+      } else {
+        newAction = formatPendingValue(value);
+      }
+      addTitle(std::format("Keybind · {} → {}", oldChord, newChord));
+      if (oldAction != newAction) {
+        addDetail(std::format("{} → {}", oldAction, newAction));
+      }
+      continue;
+    }
+    if (path.starts_with("raw.")) {
+      const std::string label = option != nullptr && !option->label.empty() ? option->label : path;
+      addTitle(std::format("{} · {}", label, path));
+      addDetail(value.is_null() ? "Reset to inherited KDL" : "Managed KDL updated");
+      continue;
+    }
+    const std::string label = option != nullptr && !option->label.empty() ? option->label : path;
+    const std::string title = label == path ? path : std::format("{} · {}", label, path);
+    const nlohmann::json oldValue = oldValueFor(option, path);
+    const nlohmann::json nextValue = value.is_null()
+        ? (option != nullptr && option->hasDefault ? option->defaultValue : nlohmann::json(nullptr))
+        : value;
+    addTitle(title);
+    addDetail(std::format("{} → {}", formatPendingValue(oldValue), formatPendingValue(nextValue)));
+  }
+  if (m_pending.empty()) {
+    addDetail("No pending changes.");
+  }
+  page->addChild(std::move(card));
+
+  auto actions = ui::row(
+      {
+          .align = FlexAlign::Center,
+          .justify = FlexJustify::End,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      }
+  );
+  actions->addChild(
+      ui::button(
+          {
+              .text = "Back",
+              .fontSize = Style::fontSizeCaption * scale,
+              .variant = ButtonVariant::Ghost,
+              .minHeight = Style::controlHeightSm * scale,
+              .paddingV = Style::spaceXs * scale,
+              .paddingH = Style::spaceSm * scale,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+              .onClick =
+                  [this]() {
+                    m_reviewOpen = false;
+                    requestRebuild();
+                  },
+          }
+      )
+  );
+  if (canTryDisplays()) {
+    actions->addChild(
+        ui::button(
+            {
+                .text = "Try displays",
+                .fontSize = Style::fontSizeCaption * scale,
+                .variant = ButtonVariant::Outline,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick = [this]() { tryChanges(); },
+            }
+        )
+    );
+  }
+  actions->addChild(
+      ui::button(
+          {
+              .text = "Confirm Apply",
+              .fontSize = Style::fontSizeCaption * scale,
+              .enabled = m_state.loaded,
+              .variant = ButtonVariant::Primary,
+              .minHeight = Style::controlHeightSm * scale,
+              .paddingV = Style::spaceXs * scale,
+              .paddingH = Style::spaceSm * scale,
+              .styleRadius = Style::radiusMd,
+              .styleRadiusScale = scale,
+              .onClick = [this]() { applyChanges(); },
+          }
+      )
+  );
+  page->addChild(std::move(actions));
+  return page;
+}
+
+bool SettingsWindow::canTryDisplays() const {
+  if (!m_state.loaded || m_activePage != "Displays" || !m_trialId.empty() || m_pending.empty()) {
+    return false;
+  }
+  return std::ranges::all_of(
+             m_pending, [](const auto& item) { return item.first.starts_with("display."); }
+         )
+      && std::ranges::any_of(
+             m_pending, [](const auto& item) { return !item.second.is_null(); }
+         );
+}
+
+void SettingsWindow::resetTrialState() {
+  m_trialTimer.stop();
+  m_trialId.clear();
+  m_trialDeadlineMs = 0;
+  m_trialShownSeconds = -1;
+}
+
+void SettingsWindow::adoptPendingTrial() {
+  const backend::TrialPending pending = backend::trialPending(m_state.configPath);
+  if (!pending.active) {
+    return;
+  }
+  m_trialId = pending.id;
+  m_trialDeadlineMs = pending.deadlineMs;
+  m_trialShownSeconds = -1;
+  updateTrialState();
+  m_trialTimer.startRepeating(std::chrono::milliseconds(500), [this]() { updateTrialState(); });
+}
+
+void SettingsWindow::updateTrialState() {
+  if (m_trialId.empty()) {
+    m_trialTimer.stop();
+    return;
+  }
+  const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::system_clock::now().time_since_epoch()
+  )
+                         .count();
+  if (nowMs < m_trialDeadlineMs) {
+    const int seconds = static_cast<int>((m_trialDeadlineMs - nowMs + 999) / 1000);
+    if (seconds != m_trialShownSeconds) {
+      m_trialShownSeconds = seconds;
+      m_notice = std::format(
+          "Trying display changes. Press Keep to keep them; otherwise the previous settings will be restored "
+          "automatically in {} second{}.",
+          seconds, seconds == 1 ? "" : "s"
+      );
+      m_noticeError = false;
+      requestRebuild();
+    }
+    return;
+  }
+
+  backend::TrialOutcome outcome = backend::trialOutcome(m_trialId);
+  if (!outcome.ended && nowMs >= m_trialDeadlineMs + 1500) {
+    const backend::TrialResult fallback = backend::trialRestore(m_state.configPath, m_trialId);
+    if (fallback.ok) {
+      outcome = backend::TrialOutcome{
+          .ended = true, .restored = true, .kept = false, .reason = "timeout"
+      };
+    } else {
+      outcome = backend::trialOutcome(m_trialId);
+    }
+  }
+  if (!outcome.ended) {
+    if (m_trialShownSeconds != 0) {
+      m_trialShownSeconds = 0;
+      m_notice = "Display trial ended. Waiting for the automatic rollback to finish…";
+      m_noticeError = false;
+      requestRebuild();
+    }
+    return;
+  }
+  if (outcome.restored) {
+    resetTrialState();
+    m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+    m_notice = "The display trial ended and the previous settings were restored automatically.";
+    m_noticeError = false;
+  } else if (outcome.kept) {
+    resetTrialState();
+    m_notice = "Kept the display changes.";
+    m_noticeError = false;
+  } else {
+    resetTrialState();
+    m_notice = "The display trial ended. Check the display overrides before continuing.";
+    m_noticeError = true;
+  }
+  requestRebuild();
+}
+
+void SettingsWindow::keepTrial() {
+  if (m_trialId.empty()) {
+    return;
+  }
+  const backend::TrialResult result = backend::trialKeep(m_state.configPath, m_trialId);
+  if (!result.ok) {
+    m_notice = result.message.empty() ? "Could not keep the display trial." : result.message;
+    m_noticeError = true;
+    requestRebuild();
+    return;
+  }
+  resetTrialState();
   m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+  m_notice = result.message.empty() ? "Kept the display changes." : result.message;
+  m_noticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::revertTrial() {
+  if (m_trialId.empty()) {
+    return;
+  }
+  const backend::TrialResult result = backend::trialRestore(m_state.configPath, m_trialId);
+  if (!result.ok) {
+    m_notice = result.message.empty() ? "Could not restore the previous display settings." : result.message;
+    m_noticeError = true;
+    requestRebuild();
+    return;
+  }
+  resetTrialState();
+  m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+  m_notice = result.message.empty() ? "Restored the previous display settings." : result.message;
+  m_noticeError = false;
+  requestRebuild();
+}
+
+void SettingsWindow::tryChanges() { applyChanges(true); }
+
+void SettingsWindow::applyChanges(bool trialMode) {
+  if (!m_pending.empty() && !trialMode && !m_trialId.empty()) {
+    m_notice = "Finish the display trial with Keep or Go back before applying other changes.";
+    m_noticeError = true;
+    requestRebuild();
+    return;
+  }
+  if (trialMode) {
+    if (!m_trialId.empty()) {
+      m_notice = "A display trial is already waiting for an answer.";
+      m_noticeError = true;
+      requestRebuild();
+      return;
+    }
+    if (!canTryDisplays()) {
+      m_notice = "Try applies pending display changes only, from the Displays page.";
+      m_noticeError = true;
+      requestRebuild();
+      return;
+    }
+  } else if (m_pending.empty()) {
+    return;
+  }
+
+  bool ok = false;
+  std::string message;
+  if (trialMode) {
+    const backend::TrialResult result =
+        backend::trialApply(m_state.configPath, m_state.managedPath, m_state.outputsPath, m_pending);
+    ok = result.ok;
+    message = result.message;
+    if (ok) {
+      m_trialId = result.id;
+      m_trialDeadlineMs = result.deadlineMs;
+      m_trialShownSeconds = -1;
+      m_trialTimer.startRepeating(std::chrono::milliseconds(500), [this]() { updateTrialState(); });
+    }
+  } else {
+    const backend::ApplyResult result =
+        backend::apply(m_state.configPath, m_state.managedPath, m_state.outputsPath, m_pending);
+    ok = result.ok;
+    message = result.message;
+  }
+
+  if (!ok) {
+    m_notice = message.empty() ? "Could not apply the pending changes." : message;
+    m_noticeError = true;
+    requestRebuild();
+    return;
+  }
+  m_pending.clear();
+  clearDraft();
+  m_reviewOpen = false;
+  m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+  m_notice = message.empty() ? (trialMode ? "Trying display changes." : "Saved and reloaded Niri.") : message;
+  m_noticeError = false;
+  if (trialMode) {
+    updateTrialState();
+  }
   requestRebuild();
 }
 
 void SettingsWindow::discardChanges() {
   m_pending.clear();
+  clearDraft();
+  m_reviewOpen = false;
   m_notice = "Discarded unapplied edits.";
   m_noticeError = false;
   requestRebuild();
+}
+
+void SettingsWindow::refreshLiveState() {
+  if (hasPendingChanges() || m_reviewOpen || !m_searchQuery.empty() || !m_trialId.empty()) {
+    return;
+  }
+  if (m_activePage != "Displays" && m_activePage != "Keybinds") {
+    return;
+  }
+  backend::State fresh = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+  if (!fresh.loaded) {
+    return;
+  }
+  const std::string prefix = m_activePage == "Displays" ? "display." : "keybind.";
+  nlohmann::json before = nlohmann::json::object();
+  nlohmann::json after = nlohmann::json::object();
+  const auto collect = [&prefix](const backend::State& state) {
+    nlohmann::json summary = nlohmann::json::object();
+    for (const schema::Option& option : state.catalog.options) {
+      if (!option.path.starts_with(prefix)) {
+        continue;
+      }
+      const auto value = state.values.find(option.path);
+      summary[option.path] = nlohmann::json{
+          {"label", option.label},
+          {"description", option.description},
+          {"chord", option.keyChord},
+          {"action", option.keyAction},
+          {"managed", state.managed.contains(option.path)},
+          {"value", value == state.values.end() ? nlohmann::json(nullptr) : value->second},
+      };
+    }
+    return summary;
+  };
+  before = collect(m_state);
+  after = collect(fresh);
+  if (before == after) {
+    return;
+  }
+  m_state = std::move(fresh);
+  requestRebuild();
+}
+
+std::unique_ptr<Node> SettingsWindow::buildBackupsPage(float scale) {
+  auto page = ui::column(
+      {
+          .align = FlexAlign::Stretch,
+          .gap = Style::spaceMd * scale,
+          .padding = Style::spaceMd * scale,
+      }
+  );
+  page->addChild(
+      makeLabel(
+          "Timestamped snapshots taken before each save. Restore one to bring that file back, or delete old snapshots.",
+          Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      )
+  );
+  const std::vector<backend::BackupInfo> backups = backend::listBackups();
+  auto summary = ui::row(
+      {
+          .align = FlexAlign::Center,
+          .wrap = true,
+          .gap = Style::spaceSm * scale,
+          .fillWidth = true,
+      }
+  );
+  summary->addChild(
+      makeLabel(
+          backups.empty() ? "No backups yet"
+                          : std::format("{} backup{}", backups.size(), backups.size() == 1 ? "" : "s"),
+          Style::fontSizeBody * scale, colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+      )
+  );
+  summary->addChild(ui::spacer());
+  summary->addChild(
+      makeLabel(
+          displayPath(files::backupDirectory()), Style::fontSizeMini * scale,
+          colorSpecFromRole(ColorRole::OnSurfaceVariant)
+      )
+  );
+  page->addChild(std::move(summary));
+  if (backups.empty()) {
+    page->addChild(
+        makeLabel(
+            "Backups appear here after settings are applied or a config file is updated.",
+            Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+    return page;
+  }
+
+  for (const backend::BackupInfo& backup : backups) {
+    const bool confirmingDelete = !m_pendingDeleteBackup.empty() && m_pendingDeleteBackup == backup.path;
+    auto card = ui::column(
+        {
+            .align = FlexAlign::Stretch,
+            .gap = Style::spaceXs * scale,
+            .padding = Style::spaceSm * scale,
+            .fill = colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.26F),
+            .styleRadius = Style::radiusMd,
+            .styleRadiusScale = scale,
+            .border = colorSpecFromRole(ColorRole::OutlineVariant, 0.35F),
+            .borderWidth = Style::borderWidth,
+        }
+    );
+    auto titleRow = ui::row(
+        {
+            .align = FlexAlign::Center,
+            .wrap = true,
+            .gap = Style::spaceSm * scale,
+            .fillWidth = true,
+        }
+    );
+    titleRow->addChild(
+        makeLabel(
+            backup.path.filename().string(), Style::fontSizeBody * scale,
+            colorSpecFromRole(ColorRole::OnSurface), FontWeight::Bold
+        )
+    );
+    titleRow->addChild(
+        makeStatusBadge(
+            formatBackupBytes(backup.size), colorSpecFromRole(ColorRole::SurfaceContainerHighest, 0.55F),
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), scale
+        )
+    );
+    titleRow->addChild(ui::spacer());
+    titleRow->addChild(
+        ui::button(
+            {
+                .text = "Restore",
+                .fontSize = Style::fontSizeMini * scale,
+                .enabled = !backup.target.empty(),
+                .variant = ButtonVariant::Outline,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick =
+                    [this, backup]() {
+                      if (!m_trialId.empty()) {
+                        m_notice = "Finish the display trial with Keep or Go back before restoring a backup.";
+                        m_noticeError = true;
+                        requestRebuild();
+                        return;
+                      }
+                      const backend::ApplyResult result = backend::restoreBackup(backup.path);
+                      if (!result.ok) {
+                        m_notice = result.message.empty() ? "Could not restore the backup." : result.message;
+                        m_noticeError = true;
+                        requestRebuild();
+                        return;
+                      }
+                      m_pendingDeleteBackup.clear();
+                      if (hasPendingChanges()) {
+                        m_notice = result.message + " Apply or discard pending edits, then Reload to use it.";
+                        m_noticeError = false;
+                        requestRebuild();
+                        return;
+                      }
+                      m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
+                      m_notice = result.message;
+                      m_noticeError = false;
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+    titleRow->addChild(
+        ui::button(
+            {
+                .text = confirmingDelete ? "Confirm delete" : "Delete",
+                .fontSize = Style::fontSizeMini * scale,
+                .variant = confirmingDelete ? ButtonVariant::Destructive : ButtonVariant::Ghost,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick =
+                    [this, backup, confirmingDelete]() {
+                      if (!confirmingDelete) {
+                        m_pendingDeleteBackup = backup.path;
+                        requestRebuild();
+                        return;
+                      }
+                      const backend::ApplyResult result = backend::deleteBackup(backup.path);
+                      if (!result.ok) {
+                        m_notice = result.message.empty() ? "Could not delete the backup." : result.message;
+                        m_noticeError = true;
+                      } else {
+                        m_notice = result.message;
+                        m_noticeError = false;
+                      }
+                      m_pendingDeleteBackup.clear();
+                      requestRebuild();
+                    },
+            }
+        )
+    );
+    card->addChild(std::move(titleRow));
+    card->addChild(
+        makeLabel(
+            backup.target.empty()
+                ? "Target path was not recorded for this older backup; only delete is available."
+                : "Target: " + displayPath(backup.target),
+            Style::fontSizeCaption * scale, colorSpecFromRole(ColorRole::OnSurfaceVariant)
+        )
+    );
+    page->addChild(std::move(card));
+  }
+  return page;
 }
 
 std::unique_ptr<Flex> SettingsWindow::buildHeader(Renderer& /*renderer*/, float scale) {
@@ -550,6 +1271,7 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
       {
           .align = FlexAlign::Center,
           .justify = FlexJustify::Start,
+          .wrap = true,
           .gap = Style::spaceMd * scale,
       }
   );
@@ -578,6 +1300,7 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
                       m_searchCaret = std::min({caret, m_searchInput->value().size(), value.size()});
                     }
                     m_searchQuery = value;
+                    m_reviewOpen = false;
                     m_focusSearchOnRebuild = true;
                     requestRebuild();
                   },
@@ -674,12 +1397,75 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
     );
   }
 
+  if (!m_trialId.empty()) {
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::system_clock::now().time_since_epoch()
+    )
+                           .count();
+    const long long remainingMs = std::max(0LL, m_trialDeadlineMs - nowMs);
+    filters->addChild(
+        makeLabel(
+            std::format("Trial · {}s", (remainingMs + 999) / 1000), Style::fontSizeCaption * scale,
+            colorSpecFromRole(ColorRole::OnSurfaceVariant), FontWeight::Bold
+        )
+    );
+    filters->addChild(
+        ui::button(
+            {
+                .text = "Keep",
+                .fontSize = Style::fontSizeCaption * scale,
+                .variant = ButtonVariant::Outline,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick = [this]() { keepTrial(); },
+            }
+        )
+    );
+    filters->addChild(
+        ui::button(
+            {
+                .text = "Go back",
+                .fontSize = Style::fontSizeCaption * scale,
+                .variant = ButtonVariant::Ghost,
+                .minHeight = Style::controlHeightSm * scale,
+                .paddingV = Style::spaceXs * scale,
+                .paddingH = Style::spaceSm * scale,
+                .styleRadius = Style::radiusMd,
+                .styleRadiusScale = scale,
+                .onClick = [this]() { revertTrial(); },
+            }
+        )
+    );
+  }
+
   if (hasPendingChanges()) {
+    if (canTryDisplays()) {
+      filters->addChild(
+          ui::button(
+              {
+                  .text = "Try",
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .enabled = canTryDisplays(),
+                  .variant = ButtonVariant::Outline,
+                  .minHeight = Style::controlHeightSm * scale,
+                  .paddingV = Style::spaceXs * scale,
+                  .paddingH = Style::spaceSm * scale,
+                  .styleRadius = Style::radiusMd,
+                  .styleRadiusScale = scale,
+                  .onClick = [this]() { tryChanges(); },
+              }
+          )
+      );
+    }
     filters->addChild(
         ui::button(
             {
                 .text = "Discard",
                 .fontSize = Style::fontSizeCaption * scale,
+                .enabled = hasPendingChanges(),
                 .variant = ButtonVariant::Ghost,
                 .minHeight = Style::controlHeightSm * scale,
                 .paddingV = Style::spaceXs * scale,
@@ -695,14 +1481,14 @@ std::unique_ptr<Flex> SettingsWindow::buildFilterRow(float scale) {
             {
                 .text = "Apply",
                 .fontSize = Style::fontSizeCaption * scale,
-                .enabled = m_state.loaded,
+                .enabled = hasPendingChanges() && m_state.loaded,
                 .variant = ButtonVariant::Primary,
                 .minHeight = Style::controlHeightSm * scale,
                 .paddingV = Style::spaceXs * scale,
                 .paddingH = Style::spaceSm * scale,
                 .styleRadius = Style::radiusMd,
                 .styleRadiusScale = scale,
-                .onClick = [this]() { applyChanges(); },
+                .onClick = [this]() { openReview(); },
             }
         )
     );
@@ -835,6 +1621,7 @@ std::unique_ptr<Node> SettingsWindow::buildSidebar(float scale) {
                       m_activePage = pageId;
                       m_searchQuery.clear();
                       m_pendingResetPage = false;
+                      m_reviewOpen = false;
                       m_contentScrollState.offset = 0.0F;
                       requestRebuild();
                     },
@@ -1215,7 +2002,10 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
     }
   };
 
-  if (searching) {
+  if (m_reviewOpen) {
+    pageTitleRow->addChild(makeSectionTitle("check", "Review changes", scale));
+    content->addChild(buildReviewPage(scale));
+  } else if (searching) {
     std::string lastPage;
     Flex* pageSection = nullptr;
     std::string lastSection;
@@ -1259,9 +2049,45 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       content->addChild(makeEmptyState(scale));
     }
   } else {
+    const bool keybindsPage = m_activePage == "Keybinds";
+    const bool backupsPage = m_activePage == "Backups";
     const backend::Page* info = findPage(m_activePage);
     if (info != nullptr) {
       pageTitleRow->addChild(makeSectionTitle(info->glyph, info->title, scale));
+    }
+    if (keybindsPage) {
+      const std::filesystem::path bindsPath = m_state.configPath.parent_path() / "binds.kdl";
+      std::error_code existsEc;
+      const bool bindsExists = std::filesystem::exists(bindsPath, existsEc) && !existsEc;
+      pageTitleRow->addChild(ui::spacer());
+      pageTitleRow->addChild(
+          ui::button(
+              {
+                  .text = displayPath(bindsPath),
+                  .glyph = "file-text",
+                  .fontSize = Style::fontSizeCaption * scale,
+                  .glyphSize = Style::fontSizeCaption * scale,
+                  .enabled = bindsExists,
+                  .variant = ButtonVariant::Outline,
+                  .tooltip = "Open keybinds file in editor",
+                  .minHeight = Style::controlHeightSm * scale,
+                  .paddingV = Style::spaceXs * scale,
+                  .paddingH = Style::spaceSm * scale,
+                  .styleRadius = Style::radiusMd,
+                  .styleRadiusScale = scale,
+                  .onClick =
+                      [this, bindsPath]() {
+                        const command::Result result =
+                            command::run({"gio", "open", bindsPath.string()}, std::chrono::milliseconds(1500));
+                        if (!result.ok()) {
+                          m_notice = "Could not open " + bindsPath.string() + " in the editor.";
+                          m_noticeError = true;
+                          requestRebuild();
+                        }
+                      },
+              }
+          )
+      );
     }
     std::vector<const schema::Option*> options;
     for (const schema::Option& option : m_state.catalog.options) {
@@ -1283,7 +2109,6 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
       }
     }
 
-    const bool keybindsPage = m_activePage == "Keybinds";
     if (!options.empty() || keybindsPage) {
       auto sectionColumn = ui::column(
           {
@@ -1363,20 +2188,14 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
                             requestRebuild();
                             return;
                           }
-                          nlohmann::json pending = nlohmann::json::object();
-                          pending["keybind.new"] = {
+                          m_pending["keybind.new"] = nlohmann::json{
                               {"chord", m_newKeyChord},
                               {"action", m_newKeyAction},
                           };
-                          backend::ApplyResult result =
-                              backend::apply(m_state.configPath, m_state.managedPath, m_state.outputsPath, pending);
-                          m_notice = result.message;
-                          m_noticeError = !result.ok;
-                          if (result.ok) {
-                            m_newKeyChord.clear();
-                            m_newKeyAction.clear();
-                            m_state = backend::query(m_state.configPath, m_state.managedPath, m_state.outputsPath);
-                          }
+                          m_newKeyChord.clear();
+                          m_newKeyAction.clear();
+                          m_notice = "Keybind staged. Review and press Apply.";
+                          m_noticeError = false;
                           requestRebuild();
                         },
                 }
@@ -1408,6 +2227,8 @@ std::unique_ptr<Node> SettingsWindow::buildContent(float scale) {
           }
         }
       }
+    } else if (backupsPage) {
+      content->addChild(buildBackupsPage(scale));
     } else if (!keybindsPage) {
       content->addChild(makeEmptyState(scale));
     }
@@ -1571,6 +2392,15 @@ void SettingsWindow::onKeyboardEvent(const KeyboardEvent& event) {
   if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0
       && (event.sym == XKB_KEY_r || event.sym == XKB_KEY_R)) {
     reloadState();
+    return;
+  }
+  if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0
+      && (event.sym == XKB_KEY_s || event.sym == XKB_KEY_S)) {
+    if (m_reviewOpen) {
+      applyChanges();
+    } else if (hasPendingChanges()) {
+      openReview();
+    }
     return;
   }
   if (event.pressed && !event.preedit && (event.modifiers & KeyMod::Ctrl) != 0

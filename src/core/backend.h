@@ -71,6 +71,33 @@ namespace backend {
     std::string message;
   };
 
+  struct TrialResult {
+    bool ok = false;
+    std::string message;
+    std::string id;
+    long long deadlineMs = 0;
+  };
+
+  struct TrialPending {
+    bool active = false;
+    std::string id;
+    long long deadlineMs = 0;
+  };
+
+  struct TrialOutcome {
+    bool ended = false;
+    bool restored = false;
+    bool kept = false;
+    std::string reason;
+  };
+
+  struct BackupInfo {
+    std::filesystem::path path;
+    std::filesystem::path target;
+    std::uintmax_t size = 0;
+    long long mtime = 0;
+  };
+
   [[nodiscard]] std::filesystem::path defaultConfigPath();
   [[nodiscard]] std::filesystem::path defaultManagedPath();
   [[nodiscard]] std::filesystem::path defaultOutputsPath();
@@ -83,5 +110,20 @@ namespace backend {
       const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
       const std::filesystem::path& outputsPath, const nlohmann::json& pending
   );
+  [[nodiscard]] TrialResult trialApply(
+      const std::filesystem::path& configPath, const std::filesystem::path& managedPath,
+      const std::filesystem::path& outputsPath, const nlohmann::json& pending
+  );
+  [[nodiscard]] TrialResult trialKeep(
+      const std::filesystem::path& configPath, const std::string& id
+  );
+  [[nodiscard]] TrialResult trialRestore(
+      const std::filesystem::path& configPath, const std::string& id
+  );
+  [[nodiscard]] TrialPending trialPending(const std::filesystem::path& configPath);
+  [[nodiscard]] TrialOutcome trialOutcome(const std::string& id);
+  [[nodiscard]] std::vector<BackupInfo> listBackups();
+  [[nodiscard]] ApplyResult restoreBackup(const std::filesystem::path& backup);
+  [[nodiscard]] ApplyResult deleteBackup(const std::filesystem::path& backup);
 
 } // namespace backend

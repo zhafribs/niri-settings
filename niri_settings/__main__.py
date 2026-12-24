@@ -132,6 +132,88 @@ binds {
             ok, error = config.validate_kdl(candidate, text)
             assert ok, error
 
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        state_dir = root / "state"
+        config_dir = root / "config" / "niri"
+        config_dir.mkdir(parents=True)
+        config_path = config_dir / "config.kdl"
+        managed_path = config_dir / "niri-settings.kdl"
+        outputs_path = config_dir / "outputs.kdl"
+        config_path.write_text('include "niri-settings.kdl" optional=true\n', encoding="utf-8")
+        managed_original = "// managed\nlayout {\n    gaps 8\n}\n"
+        managed_path.write_text(managed_original, encoding="utf-8")
+        outputs_original = 'output "DP-1" {\n    scale 1\n}\n'
+        outputs_path.write_text(outputs_original, encoding="utf-8")
+        old_state = os.environ.get("XDG_STATE_HOME")
+        old_path = os.environ.get("PATH")
+        os.environ["XDG_STATE_HOME"] = str(state_dir)
+        empty_bin = root / "empty-bin"
+        empty_bin.mkdir()
+        os.environ["PATH"] = str(empty_bin)
+        try:
+            config.backup_file(managed_path)
+            backups = config.list_backups()
+            assert len(backups) == 1
+            backup = backups[0]
+            assert backup["target"] == str(managed_path.resolve())
+            managed_path.write_text("layout {\n    gaps 12\n}\n", encoding="utf-8")
+            ok, _ = config.restore_backup(Path(backup["path"]))
+            assert ok
+            assert managed_path.read_text(encoding="utf-8") == managed_original
+            assert len(config.list_backups()) == 2
+            ok, _ = config.restore_backup(root / "outside.bak")
+            assert not ok
+            ok, _ = config.delete_backup(Path(backup["path"]))
+            assert ok
+
+            real_target = root / "real.kdl"
+            real_target.write_text("old\n", encoding="utf-8")
+            link_path = root / "linked.kdl"
+            link_path.symlink_to(real_target)
+            config.write_atomic(link_path, "new\n")
+            assert link_path.is_symlink()
+            assert real_target.read_text(encoding="utf-8") == "new\n"
+
+            from . import backend, trial
+
+            rejected = backend.backend_trial_apply(
+                config_path, managed_path, outputs_path, {"values": {"layout.gaps": 12}}
+            )
+            assert not rejected["ok"]
+            assert "display" in rejected["message"].lower()
+            rejected = backend.backend_trial_apply(
+                config_path, managed_path, outputs_path, {"values": {"display.DP-1.scale": None}}
+            )
+            assert not rejected["ok"]
+
+            token = trial.arm(config_path, outputs_path, seconds=2)
+            outputs_path.write_text('output "DP-1" {\n    scale 2\n}\n', encoding="utf-8")
+            pending = trial.pending(config_path)
+            assert pending["active"] and pending["id"] == token["id"]
+            assert trial.restore_now(token["id"], config_path)
+            assert outputs_path.read_text(encoding="utf-8") == outputs_original
+            outcome = trial.outcome(token["id"])
+            assert outcome["ended"] and outcome["restored"]
+            assert not trial.pending(config_path)["active"]
+
+            token = trial.arm(config_path, outputs_path, seconds=2)
+            outputs_path.write_text('output "DP-1" {\n    scale 3\n}\n', encoding="utf-8")
+            assert trial.keep(token["id"], config_path) is not None
+            outcome = trial.outcome(token["id"])
+            assert outcome["ended"] and outcome["kept"] and not outcome["restored"]
+        finally:
+            if old_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old_state
+            if old_path is None:
+                os.environ.pop("PATH", None)
+            else:
+                os.environ["PATH"] = old_path
+
 
 def command_available(name: str) -> bool:
     import shutil
@@ -151,6 +233,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--self-test", action="store_true", help="Run built-in checks without opening the GUI")
     parser.add_argument("--backend-state", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--backend-apply", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-apply", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-keep", type=str, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-restore", type=str, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-pending", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-outcome", type=str, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-trial-watch", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-backups", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--backend-backup-restore", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--backend-backup-delete", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     if args.list_settings:
@@ -160,17 +251,63 @@ def main(argv: list[str] | None = None) -> int:
         self_test()
         print("niri-settings: self-test passed")
         return 0
-    if args.backend_state or args.backend_apply is not None:
+    if args.backend_trial_watch is not None:
+        from . import trial
+
+        return trial.watch(args.backend_trial_watch)
+    if args.backend_trial_pending:
+        from . import backend
+
+        print(json.dumps(backend.backend_trial_pending(args.config)))
+        return 0
+    if args.backend_trial_outcome is not None:
+        from . import backend
+
+        print(json.dumps(backend.backend_trial_outcome(args.backend_trial_outcome)))
+        return 0
+    if args.backend_backups:
+        from . import backend
+
+        print(json.dumps(backend.backend_backups()))
+        return 0
+    if args.backend_backup_restore is not None:
+        from . import backend
+
+        result = backend.backend_backup_restore(args.backend_backup_restore)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if args.backend_backup_delete is not None:
+        from . import backend
+
+        result = backend.backend_backup_delete(args.backend_backup_delete)
+        print(json.dumps(result))
+        return 0 if result.get("ok") else 1
+    if (
+        args.backend_state
+        or args.backend_apply is not None
+        or args.backend_trial_apply is not None
+        or args.backend_trial_keep is not None
+        or args.backend_trial_restore is not None
+    ):
         from . import backend
 
         if args.backend_state:
             print(json.dumps(backend.backend_state(args.config, args.managed, args.outputs)))
             return 0
-        try:
-            payload = json.loads(args.backend_apply.read_text(encoding="utf-8"))
-            result = backend.backend_apply(args.config, args.managed, args.outputs, payload)
-        except Exception as error:  # noqa: BLE001
-            result = {"ok": False, "message": str(error)}
+        if args.backend_trial_keep is not None:
+            result = backend.backend_trial_keep(args.config, args.backend_trial_keep)
+        elif args.backend_trial_restore is not None:
+            result = backend.backend_trial_restore(args.config, args.backend_trial_restore)
+        else:
+            request_path = args.backend_trial_apply if args.backend_trial_apply is not None else args.backend_apply
+            try:
+                payload = json.loads(request_path.read_text(encoding="utf-8"))
+                if args.backend_trial_apply is not None:
+                    result = backend.backend_trial_apply(args.config, args.managed, args.outputs, payload)
+                else:
+                    result = backend.backend_apply(args.config, args.managed, args.outputs, payload)
+            except Exception as error:  # noqa: BLE001
+                result = {"ok": False, "message": str(error)}
         print(json.dumps(result))
         return 0 if result.get("ok") else 1
 
